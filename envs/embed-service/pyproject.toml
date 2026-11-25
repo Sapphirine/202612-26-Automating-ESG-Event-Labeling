@@ -1,0 +1,23 @@
+# Embedding service environment: Keras 3 + TensorFlow backend. A separate uv environment so the main project stays light
+# and tensorflow[and-cuda]'s CUDA 12 libraries do not clash with anything else.
+# Create: uv sync --project envs/embed-service      Use: uv run esgnews embed serve|status|check|stop (from the main environment; the service runs inside this one)
+[project]
+name = "esgnews-embed"
+version = "0"
+requires-python = ">=3.12,<3.14"   # TF 2.21 supports Python 3.10-3.13
+dependencies = [
+    "esgnews",                              # this repository (the embed package), editable
+    "tensorflow[and-cuda]>=2.21,<2.22",     # brings CUDA 12 / cuDNN 9 as pip wheels, the system only needs the NVIDIA driver
+    "keras>=3.12",                          # TF 2.21 requires keras>=3.12
+    "keras-hub",                            # Qwen3Backbone and the HF checkpoint converter
+    "huggingface_hub",
+    "safetensors",
+    "tokenizers",
+    "numpy",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+esgnews = { path = "../..", editable = true }

@@ -1,16 +1,20 @@
 [project]
 name = "esgnews"
 version = "0.1.0"
-description = "Add your description here"
+description = "Automating ESG event labeling from news: data module and pipelines"
 readme = "README.md"
 authors = [
     { name = "Morindill", email = "Morindill02@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "duckdb>=2.0.1",
+    "numpy",    # embedding client and the dedup stage
+    "pyarrow",  # dedup stage: embeddings and edges as Parquet
+]
 
 [project.scripts]
-esgnews = "esgnews:main"
+esgnews = "esgnews.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

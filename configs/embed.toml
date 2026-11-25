@@ -1,0 +1,12 @@
+# Embedding service parameters. The service is a standalone module; the data module (and later stages) call it over HTTP.
+
+[model]
+repo = "opensearch-project/opensearch-neural-embed-v1"   # Qwen3-Embedding-0.6B based, mean pooling, 2048-d projection, L2-normalized
+max_length = 1024       # tokens per text, fixed: the longest input the model was trained on; longer texts are truncated
+dtype = "bfloat16"      # backbone compute dtype; the projection and normalization run in float32
+batch_tokens = 16384    # tokens per forward pass (batch size x padded length); lower it if the GPU runs out of memory
+
+[service]
+host = "127.0.0.1"
+port = 8700             # port the service listens on
+chunk = 128             # texts per request sent by the client
