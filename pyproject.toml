@@ -9,8 +9,8 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "duckdb>=2.0.1",
-    "numpy",    # embedding client and the dedup stage
-    "pyarrow",  # dedup stage: embeddings and edges as Parquet
+    "numpy",    # embedding client and the stages that use embeddings
+    "pyarrow",  # embeddings as Parquet
 ]
 
 [project.scripts]

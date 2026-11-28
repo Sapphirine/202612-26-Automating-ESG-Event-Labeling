@@ -17,9 +17,14 @@ def _add_data(sub: argparse._SubParsersAction) -> None:
     s.add_argument("--input", help="CSV file or glob to read instead of the downloaded raw file (for testing on a sample)")
     s.add_argument("--output", type=Path, help="output directory instead of data/news (for testing on a sample)")
     s.add_argument("--redo", action="store_true", help="delete an existing output and rebuild it")
-    s = d.add_parser("dedup", help="semantic deduplication of data/news/, step by step into data/dedup/")
-    s.add_argument("step", choices=["embed", "edges"], help="embed: embed the distinct bodies (needs the embedding service); edges: similar pairs within each ticker")
-    s.add_argument("--redo", action="store_true", help="delete the output of this step and rebuild it")
+    s = d.add_parser("embed", help="embed the distinct article bodies of data/news/ into data/embeddings/ (needs the embedding service)")
+    s.add_argument("--redo", action="store_true", help="delete the embeddings and rebuild them")
+    s = d.add_parser("sample", help="draw the articles to label into data/samples/ (needs data/news and data/embeddings)")
+    s.add_argument("--size", type=int, help="articles in the sample (default: [sample] size)")
+    s.add_argument("--random-share", type=float, help="share drawn at random by year, the rest by embedding cluster (default: [sample] random_share)")
+    s.add_argument("--redo", action="store_true", help="draw again over an existing sample")
+    s = d.add_parser("split", help="split the sample into train, validation and test in data/samples/ (near-duplicates stay together)")
+    s.add_argument("--redo", action="store_true", help="make the split again over an existing one")
 
 
 def _add_embed(sub: argparse._SubParsersAction) -> None:
@@ -48,9 +53,15 @@ def _run_data(a: argparse.Namespace) -> None:
     elif a.action == "stage":
         from .data.stage import stage
         stage(SOURCES[a.name], a.input, a.output, a.redo)
-    elif a.action == "dedup":
-        from .data import dedup
-        getattr(dedup, a.step)(a.redo)
+    elif a.action == "embed":
+        from .data.embeddings import embed
+        embed(a.redo)
+    elif a.action == "sample":
+        from .data.sample import sample
+        sample(a.size, a.random_share, a.redo)
+    elif a.action == "split":
+        from .data.split import split
+        split(a.redo)
 
 
 def main() -> None:

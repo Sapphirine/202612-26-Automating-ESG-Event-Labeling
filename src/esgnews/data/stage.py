@@ -2,8 +2,8 @@
 
 Two passes over the CSV. Pass 1 counts how many rows break each rule (and samples some of their titles) without writing anything;
 pass 2 writes the rows that pass every rule, with exact duplicates removed within a ticker. One article tagged with several tickers
-stays as one row per ticker; near-duplicate articles are removed by the dedup stage, and whether a company is really the subject of
-an article is decided at the labeling stage. The raw file is never modified, and the output is built in <output>.tmp and renamed at the end,
+stays as one row per ticker. Near-duplicates are not removed here: the train/validation/test split keeps them in one split, and whether a
+company is really the subject of an article is decided at the labeling stage. The raw file is never modified, and the output is built in <output>.tmp and renamed at the end,
 so an interrupted run leaves no half-written output.
 """
 

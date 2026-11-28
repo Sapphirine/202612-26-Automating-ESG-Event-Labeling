@@ -28,7 +28,23 @@ date_max = "2023-12-31"        # "" = off
 [subset]
 tickers = []                   # development slice: keep only these tickers; empty = all
 
-[dedup]
-shard_rows = 8192        # bodies per embedding shard (one Parquet row group of data/dedup/bodies.parquet); a finished shard is never redone
-edge_floor = 0.85        # cosine similarity below which a pair of bodies is not stored in data/dedup/edges.parquet
-block = 2048             # rows of the similarity matrix computed at once (block x tickers' bodies float32)
+[embeddings]
+shard_rows = 8192        # bodies per embedding shard (one Parquet row group of data/embeddings/bodies.parquet); a finished shard is never redone
+
+[sample]
+size = 200000              # articles in the sample (overridable with --size)
+random_share = 0.5       # share of the sample drawn at random by year; the rest is drawn evenly over embedding clusters (overridable with --random-share)
+min_body_chars = 500     # shorter bodies are not candidates
+year_exponent = 0.5      # a year's quota in the random part is proportional to its candidate count ** this; 1 = proportional, 0 = equal
+ticker_cap = 0.005       # at most this share of the sample (at least one article) from one ticker
+dup_cos = 0.95           # an article is not drawn when its cosine similarity to an earlier drawn one reaches this
+clusters = 200           # k-means clusters of the coverage part
+cluster_fit_rows = 200000  # candidates the clusters are fitted on
+cluster_iters = 15
+seed = 1
+
+[split]
+val_share = 0.20      # share of the random part of the sample that goes to validation
+test_share = 0.20     # share of the random part that goes to test; the rest of it and the whole coverage part is training data
+group_cos = 0.90      # articles with at least this cosine similarity are kept in one group, and so in one split
+max_group = 50        # a larger group is training data only, so that one group cannot take up the evaluation sets

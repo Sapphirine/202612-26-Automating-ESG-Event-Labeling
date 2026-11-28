@@ -11,8 +11,9 @@ All commands run from the repository root, in WSL, through uv (`uv sync` once to
 uv run esgnews data list                       # data sources and their sizes
 uv run esgnews data download fnspid_news       # about 23 GB into data/raw/; resumable, verifies SHA-256
 uv run esgnews data stage fnspid_news          # clean + deduplicate into data/news/, partitioned by ticker
-uv run esgnews data dedup embed                # embed the distinct bodies (needs the embedding service)
-uv run esgnews data dedup edges                # similar pairs within each ticker, kept for threshold sweeps
+uv run esgnews data embed                      # embed the distinct bodies into data/embeddings/ (needs the embedding service)
+uv run esgnews data sample [--size N]          # draw the articles to label into data/samples/
+uv run esgnews data split                      # split the sample into train, validation and test, keeping near-duplicates together
 ```
 
 Everything is controlled by `configs/data.toml`; the sources are registered in `src/esgnews/data/registry.py`.
@@ -30,22 +31,44 @@ Raw CSV to Parquet in two passes (DuckDB, streaming, spills to `data/tmp`):
 
 Later stages read `data/news/` directly. Columns: `article_id` (16 hex characters, a hash of ticker and URL, stable across runs), then the columns in `stage.keep_columns`:
 `date`, `title`, `ticker`, `url`, `body`. Rows are not sorted within a ticker. Rows without a body (about 57% of the ticker-tagged rows in FNSPID) are dropped, which leaves 2.45M rows with full text.
-The output is one row per (ticker, article): the same story tagged with several tickers appears once under each. Near-duplicate articles within a ticker are removed by `dedup`.
+The output is one row per (ticker, article): the same story tagged with several tickers appears once under each. Near-duplicate articles are kept (see below).
 
-### What `dedup` does
+### What `embed` does
 
-Run once over the whole corpus; every step reads the previous step's output from `data/dedup/` and writes its own. `embed` needs the embedding service running (see below); a full run takes several hours.
+Run once over the whole corpus; it needs the embedding service running (see below), and a full run takes several hours.
 
 ```
-data/dedup/bodies.parquet        distinct bodies: body_id, body (sorted by body_id; one row group per embedding shard)
-data/dedup/embeddings/           emb-NNNNN.parquet (body_id, emb) and meta.json
-data/dedup/articles.parquet      article_id, ticker, body_id, date, n_chars
-data/dedup/edges.parquet         ticker, body_a, body_b, cos
-data/dedup/edges.report.json     number of edges per 0.01 band of cosine similarity
+data/embeddings/bodies.parquet        body_id, body: every distinct body, sorted by body_id; one row group per shard
+data/embeddings/emb-NNNNN.parquet     body_id, emb (float16, L2-normalized, 2048-d), one file per shard
+data/embeddings/meta.json             model, dimension, max_length and dtype of the embeddings
 ```
 
-1. `embed`: the distinct bodies (about 1.17M, keyed by a hash of the body) go to `bodies.parquet`, then through the embedding service in shards of 8192 into `embeddings/` (float16, L2-normalized). Finished shards are skipped on a re-run; `embeddings/meta.json` records the model and `max_length`, and a service with other settings is refused.
-2. `edges`: per ticker, all pairs of distinct bodies with cosine similarity of at least `dedup.edge_floor` go to `edges.parquet`, with a histogram of the similarities in `edges.report.json`. The similarity is computed once, so the threshold can be swept afterwards without recomputing.
+`body_id` is the first 16 hex characters of the MD5 of the body, so a story tagged with several tickers has one embedding (about 1.17M distinct bodies for 2.45M rows). The shards are 8192 bodies each (`embeddings.shard_rows`); finished shards are skipped on a re-run, and a service with other settings than `meta.json` is refused.
+
+### What `sample` does
+
+Draws the articles to label in one go: `data/samples/sample.parquet` plus `sample.report.json` with the spread over years, tickers and parts and the number of rejected candidates. It reads `data/news` and `data/embeddings` and does not need the embedding service; an existing sample is kept unless `--redo` is given. Parameters are in `[sample]` of `configs/data.toml`.
+
+- The unit is the distinct body: a story under several tickers is drawn once, under one random ticker.
+- Random part (`random_share` of the sample): the quota of a year is proportional to its row count to the power `year_exponent` (0.5), random within a year. Validation and test are cut from this part only, so their metrics are unbiased within a year.
+- Coverage part: the embeddings are clustered into 200 clusters and articles are taken round-robin over the clusters, so rare topics are not drowned by ordinary news. Training data only. No keyword or company-name signal is used.
+- In both parts an article is rejected when its ticker already holds `ticker_cap` of the sample, or when its cosine similarity to an article drawn before reaches `dup_cos` (0.95). This keeps out almost identical texts only; recurring templates whose members differ in content (ETF flow notices, option listings) are not limited and keep their share of the corpus.
+- The `order` column ranks the articles within each part so that a prefix keeps the design (year proportions, even spread over clusters). The size is set generously and labeling goes in `order`, so the budget decides where to stop, not the sampler.
+
+### Near-duplicates and the train/validation/test split
+
+Near-duplicates stay in the corpus. The corpus is full of twins (rewritten wire stories, republished articles, and recurring templates such as ETF flow notices or option listings): in a random sample of 60,000 distinct bodies, 17% had another body in the sample with cosine similarity of at least 0.95, and 34% at least 0.90. Deleting them from the corpus would not be reliable (by eye, only about half of the high-similarity pairs a rule flagged were real duplicates), and it is not what protects an evaluation. What matters is that no article in validation or test has a near-twin in training, so this is handled when the sample is split.
+
+### What `split` does
+
+Reads `data/samples/sample.parquet` and the embeddings (not the embedding service) and writes `data/samples/split.parquet` (`article_id`, `body_id`, `group`, `group_size`, `split`) and `split.report.json`. An existing split is kept unless `--redo` is given, because once labels exist a different split would mix labeled articles between the splits. Parameters are in `[split]` of `configs/data.toml`.
+
+1. Articles with cosine similarity of at least `group_cos` (0.90) are joined into a group, ignoring ticker and date; the relation is transitive.
+2. A group goes to one split as a whole. Only a group made entirely of articles of the random part, and of at most `max_group` articles, can go to validation or test; every other group is training data. The coverage part is therefore always training data.
+3. Eligible groups are placed year by year along the `order` column, each into the split furthest below its target share (`val_share`, `test_share` of the random part), so any prefix of the labeling order keeps the proportions.
+4. The audit recomputes the highest similarity between every two splits independently of the groups and stops with an error, writing nothing, if one reaches `group_cos`. The report also gives, for validation and test, the distribution of the similarity to the closest training article.
+
+This guarantees that no two articles of different splits have a similarity of 0.90 or more. Pairs between 0.85 and 0.90 can still cross splits; a lower `group_cos` leaks less but makes groups larger and leaves fewer articles for evaluation. The guarantee covers the sample only, which is all that is labeled.
 
 ### Testing on a sample
 
@@ -66,15 +89,15 @@ One process serves `opensearch-project/opensearch-neural-embed-v1` (Keras + Tens
 | Stage | State |
 |---|---|
 | Data: download, stage | Done. FNSPID news (23 GB CSV) staged to `data/news/`: 2,450,490 rows, 4,675 tickers, 2009-04-08 to 2023-12-31, about 2.7 GB. |
-| Embedding service | Done. Matches the model card's similarities within 0.0017 (largest deviation with XLA: 0.0007); about 38 texts/s at 1024 tokens, so roughly 8.5 hours for the 1.17M distinct bodies. |
-| Dedup: `embed`, `edges` | Written and checked for syntax; not yet run on the full corpus. |
-| Dedup: `sample`, `apply` | Not written. They need the similarity histogram from `edges`. |
-| Sampling, labeling, training, inference, evaluation | Not started. |
+| Embedding service | Done. Matches the model card's similarities within 0.0017; about 38 texts/s at 1024 tokens. |
+| Embeddings of the bodies | Done. 1,174,124 distinct bodies in 144 shards, about 4.3 GB. |
+| Sampling | Implemented (`data sample`); a 2,000-article test sample exists, the real size is not set. |
+| Group split and leakage audit | Implemented (`data split`), run on a 2,000-article test sample. |
+| Labeling, training, inference, evaluation | Not started. |
 | ML-ESG validation set | Not registered as a data source; needed at the evaluation stage. |
 
 Decisions that shape the later stages:
 
-- Duplicates are removed within a ticker only; the same story under several tickers stays as one row per ticker.
+- Duplicates are removed only when exact (within a ticker, in `stage`). The same story under several tickers stays as one row per ticker, so the split has to work on `body_id`, not on article rows.
 - Whether a company is really the subject of an article is not decided in the data module: the LLM teacher and the student both output a relevance label, so the label schema needs a "company is not the subject" outcome.
-- Training samples are chosen without the heuristic company-name signals: stratified by year (2023 holds 38% of the rows) with a cap per ticker, otherwise random; later batches can use the relevance labels.
-- The dedup threshold is chosen from a parameter sweep over `edges` with a report to check it, not fixed in advance (`dedup.edge_floor = 0.85` only limits which pairs are stored).
+- Training samples are chosen without heuristic company-name signals: stratified by year (2023 holds 38% of the rows) with a cap per ticker and per recurring template, otherwise random; later batches can use the relevance labels.
