@@ -1,0 +1,32 @@
+# LLM service parameters. llama.cpp's llama-server serves one GGUF model over an OpenAI-compatible HTTP API; other stages call it through esgnews.llm.client.
+
+[model]
+alias = "inkling-2-mini"                   # model name in requests
+repo = "ggml-org/Inkling-2-Mini-GGUF"      # Hugging Face repository of the GGUF files, made for mainline llama.cpp
+file = "Inkling-2-Mini-IQ4_NL.gguf"        # about 17.6 GB; 4-bit experts in layers 0-19, everything else 8-bit
+# More llama-server arguments: no reasoning before the answer, and the expert weights of layers 0-5 and 18-23 stay in system memory (the rest, with the
+# key/value cache, is on the GPU). Layers 6-17 are the looped ones, and a known llama.cpp bug (issue 32710) can turn the output into a string of "G"
+# when their experts run on the CPU, so they stay on the GPU; to free GPU memory lower context, parallel or ubatch instead.
+extra_args = ["--reasoning", "off", "-ot", 'blk\.([0-5]|1[89]|2[0-3])\.ffn_.*_exps.=CPU']
+
+[llama_cpp]
+tag = "b12627"            # release of ggml-org/llama.cpp to install
+build = "cuda-12.8-x64"   # asset llama-<tag>-bin-ubuntu-<build>.tar.gz, with the matching cudart-llama-... runtime bundle
+
+[server]
+host = "127.0.0.1"
+port = 8800
+context = 16384           # tokens of context in total, shared by the parallel slots
+parallel = 2              # requests handled at once; each gets context / parallel tokens
+threads = 28              # CPU threads running the experts kept in system memory
+batch = 2048              # tokens per prompt-processing batch
+ubatch = 512              # tokens per physical prompt-processing batch
+cache_type = "f16"        # precision of the key/value cache; mainline llama.cpp uses more memory for q8_0 than for f16 with this model
+
+[request]
+temperature = 1.0         # sampling recommended for the model
+top_p = 1.0
+top_k = 0
+presence_penalty = 0.0
+max_tokens = 1024
+timeout = 600             # seconds to wait for one answer

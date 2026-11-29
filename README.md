@@ -84,6 +84,18 @@ uv run esgnews embed status | stop
 
 One process serves `opensearch-project/opensearch-neural-embed-v1` (Keras + TensorFlow with XLA, 2048-d, texts cut at `max_length` = 1024 tokens) on the port in `configs/embed.toml`; other stages call it over HTTP through `esgnews.embed.client`. XLA compiles one program per padded length at startup, which takes a few minutes before the service is ready. Its log is `data/run/embed-<port>.log`. It runs in its own environment (`envs/embed-service`) with the CUDA libraries on `LD_LIBRARY_PATH`; without them TensorFlow would fall back to the CPU.
 
+## LLM service
+
+```
+uv run esgnews llm install                     # llama.cpp (CUDA build) and the GGUF model into data/llm/, about 18 GB, multi-connection, resumable, checksums verified
+uv run esgnews embed stop                      # the embedding service holds GPU memory; the LLM service refuses to start next to it
+uv run esgnews llm serve                       # starts the service in the background, returns when the model is loaded
+uv run esgnews llm status | stop
+uv run esgnews llm bench [--n N]               # throughput on articles of the sample: with and without the prompt cache, one request or all slots at once
+```
+
+One process serves `ggml-org/Inkling-2-Mini-GGUF` (IQ4_NL, 17.6 GB: a looped mixture-of-experts model, 4-bit experts in layers 0-19, everything else 8-bit) through llama.cpp's `llama-server`, an OpenAI-compatible HTTP API, on the port in `configs/llm.toml`; other stages call it through `esgnews.llm.client` (`chat`, `chat_many`). The file is larger than the 12 GB of GPU memory, so the expert weights of layers 0-5 and 18-23 stay in system memory and everything else, with the key/value cache, is on the GPU. The looped layers 6-17 keep their experts on the GPU because of a known llama.cpp bug (issue 32710); to free GPU memory lower `context`, `parallel` or `ubatch` in `[server]`. The embedding and the LLM service do not run at the same time: both need the GPU. The service is not built on Keras or XLA: the model is far larger than GPU and system memory allow there, and llama.cpp runs its own CUDA kernels. Its log is `data/run/llm-<port>.log`.
+
 ## Project status
 
 | Stage | State |
@@ -92,12 +104,14 @@ One process serves `opensearch-project/opensearch-neural-embed-v1` (Keras + Tens
 | Embedding service | Done. Matches the model card's similarities within 0.0017; about 38 texts/s at 1024 tokens. |
 | Embeddings of the bodies | Done. 1,174,124 distinct bodies in 144 shards, about 4.3 GB. |
 | Sampling | Implemented (`data sample`); a 2,000-article test sample exists, the real size is not set. |
-| Group split and leakage audit | Implemented (`data split`), run on a 2,000-article test sample. |
-| Labeling, training, inference, evaluation | Not started. |
+| Group split and leakage audit | Implemented (`data split`), run on a 2,000-article test sample: no two articles of different splits reach a similarity of 0.90. |
+| LLM service | Running with Inkling 2 Mini on the 12 GB GPU. The service log shows about 280 to 380 tokens/s reading a prompt and about 18 tokens/s writing an answer, with 2 slots; the full `llm bench` result is not recorded here yet. |
+| Labeling, training, inference, evaluation | Not started: the label schema, a human-labeled set to compare teachers on, and the choice of teacher are open. |
 | ML-ESG validation set | Not registered as a data source; needed at the evaluation stage. |
 
 Decisions that shape the later stages:
 
 - Duplicates are removed only when exact (within a ticker, in `stage`). The same story under several tickers stays as one row per ticker, so the split has to work on `body_id`, not on article rows.
 - Whether a company is really the subject of an article is not decided in the data module: the LLM teacher and the student both output a relevance label, so the label schema needs a "company is not the subject" outcome.
-- Training samples are chosen without heuristic company-name signals: stratified by year (2023 holds 38% of the rows) with a cap per ticker and per recurring template, otherwise random; later batches can use the relevance labels.
+- Training samples are chosen without heuristic company-name or keyword signals: the random part is stratified by year (2023 holds 38% of the rows), the coverage part is spread over embedding clusters, and both have a cap per ticker; recurring templates are not capped, only almost identical texts are. The labeling order follows the `order` column of the sample.
+- The teacher model is not fixed. Inkling 2 Mini is served locally (4-bit GGUF through llama.cpp, expert weights partly in system memory); every candidate has to be compared on a human-labeled set for accuracy, calibration and time per article before it labels the training data. Hosted decision models (Jev) are left out for now: closed weights, an alpha API, and the data would leave the machine.

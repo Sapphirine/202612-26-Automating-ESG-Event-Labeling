@@ -34,6 +34,28 @@ def _add_embed(sub: argparse._SubParsersAction) -> None:
     e.add_parser("stop", help="stop the service")
 
 
+def _add_llm(sub: argparse._SubParsersAction) -> None:
+    m = sub.add_parser("llm", help="LLM service (llama.cpp serving one GGUF model, used by other stages)").add_subparsers(dest="action", required=True)
+    m.add_parser("install", help="download llama.cpp and the model into data/llm/ (resumable)")
+    m.add_parser("serve", help="start the service in the background and wait until the model is loaded")
+    m.add_parser("status", help="show whether the service is ready")
+    m.add_parser("stop", help="stop the service")
+    b = m.add_parser("bench", help="measure the throughput of the running service on articles of the sample")
+    b.add_argument("--n", type=int, default=20, help="articles per run")
+    b.add_argument("--chars", type=int, default=4000, help="characters of each article sent")
+    b.add_argument("--max-tokens", type=int, default=64, help="longest answer, in tokens")
+
+
+def _run_llm(a: argparse.Namespace) -> None:
+    from .llm import manage
+
+    if a.action == "bench":
+        from .llm.bench import bench
+        bench(a.n, a.chars, a.max_tokens)
+    else:
+        getattr(manage, "start" if a.action == "serve" else a.action)()
+
+
 def _run_embed(a: argparse.Namespace) -> None:
     from .embed import manage
 
@@ -69,5 +91,6 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     _add_data(sub)
     _add_embed(sub)
+    _add_llm(sub)
     a = p.parse_args()
-    {"data": _run_data, "embed": _run_embed}[a.cmd](a)
+    {"data": _run_data, "embed": _run_embed, "llm": _run_llm}[a.cmd](a)
