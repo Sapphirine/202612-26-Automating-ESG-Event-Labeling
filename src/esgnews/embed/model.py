@@ -8,7 +8,7 @@ import numpy as np
 
 from .config import CFG
 
-M = CFG["model"]
+M = CFG.model
 
 
 class Embedder:
@@ -22,12 +22,12 @@ class Embedder:
         for gpu in tf.config.list_physical_devices("GPU"):
             tf.config.experimental.set_memory_growth(gpu, True)  # allocate as needed instead of taking the whole GPU
         self.tf = tf
-        self.tok = Tokenizer.from_file(hf_hub_download(M["repo"], "tokenizer.json"))
+        self.tok = Tokenizer.from_file(hf_hub_download(M.repo, "tokenizer.json"))
         self.tok.no_padding()
-        self.tok.enable_truncation(M["max_length"])
+        self.tok.enable_truncation(M.max_length)
         self.pad_id = self.tok.token_to_id("<|endoftext|>")
-        self.backbone = keras_hub.models.Qwen3Backbone.from_preset(f"hf://{M['repo']}", dtype=M["dtype"])
-        dense = load_file(hf_hub_download(M["repo"], "2_Dense/model.safetensors"))
+        self.backbone = keras_hub.models.Qwen3Backbone.from_preset(f"hf://{M.repo}", dtype=M.dtype)
+        dense = load_file(hf_hub_download(M.repo, "2_Dense/model.safetensors"))
         w, b = dense["linear.weight"], dense["linear.bias"]  # (out, in), (out,)
         self.w = tf.constant(w.T, tf.float32)
         self.b = tf.constant(b, tf.float32)
@@ -43,11 +43,11 @@ class Embedder:
         self.forward = forward
 
     def _batch_rows(self, width: int) -> int:
-        return max(1, int(M["batch_tokens"]) // width)
+        return max(1, M.batch_tokens // width)
 
     def warmup(self) -> None:
         """Run every padded shape the service can see, largest first, so that all XLA compilations and the memory peak happen at startup."""
-        top = -(-int(M["max_length"]) // 64) * 64
+        top = -(-M.max_length // 64) * 64
         for width in range(top, 0, -64):
             n = self._batch_rows(width)
             ids = self.tf.constant(np.full((n, width), self.pad_id, np.int32))

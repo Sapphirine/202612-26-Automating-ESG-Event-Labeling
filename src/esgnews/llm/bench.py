@@ -1,7 +1,6 @@
 """Measure the throughput of the running LLM service on real articles of the sample (data/samples/sample.parquet).
 
-Every article is sent with the same labeling instruction as a system message, and the model answers with a short JSON object, which is the
-shape of the real labeling work. Three runs are timed over the same articles: one request at a time with the prompt cache on, the same with it off
+Every article is sent with the same instruction as a system message, and the model answers with a short JSON object, as a labeler would. Three runs are timed over the same articles: one request at a time with the prompt cache on, the same with it off
 (so the gain from the shared instruction prefix shows), and as many requests at once as the service has slots with the cache on.
 The numbers come from the service's own timings: tokens read per second (prompt processing) and written per second (generation).
 """
@@ -52,11 +51,11 @@ def bench(n: int, chars: int, max_tokens: int) -> None:
     if not client.health():
         raise SystemExit("the LLM service is not ready; start it with: uv run esgnews llm serve")
     chats = _chats(n, chars)
-    slots = int(SERVER["parallel"])
+    slots = SERVER.parallel
     print(f"[bench] {len(chats)} articles of at most {chars} characters, answers of at most {max_tokens} tokens; warming up")
     client.chat_raw(chats[0], max_tokens=max_tokens, temperature=0.0)
     print(f"{'run':<28}{'articles/s':>11}{'wall s':>8}{'read tok/s':>11}{'write tok/s':>12}{'cached/prompt tok':>19}{'p50 s':>7}{'p95 s':>7}")
-    for label, workers, cache in ((f"1 at a time, cache on", 1, True), ("1 at a time, cache off", 1, False), (f"{slots} at once, cache on", slots, True)):
+    for label, workers, cache in (("1 at a time, cache on", 1, True), ("1 at a time, cache off", 1, False), (f"{slots} at once, cache on", slots, True)):
         r = _run(chats, workers, cache, max_tokens)
         print(f"{label:<28}{r['per_s']:>11.2f}{r['wall']:>8.1f}{r['read_tps']:>11.0f}{r['write_tps']:>12.1f}{r['cached']:>10}/{r['prompt']:<8}{r['p50']:>7.1f}{r['p95']:>7.1f}")
     print(f"[bench] at the last rate, 1,000 articles take {1000 / r['per_s'] / 60:.0f} minutes")

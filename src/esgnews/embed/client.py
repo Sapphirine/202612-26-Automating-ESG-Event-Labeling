@@ -7,7 +7,7 @@ import numpy as np
 
 from .config import CFG
 
-URL = f"http://{CFG['service']['host']}:{CFG['service']['port']}"
+URL = f"http://{CFG.service.host}:{CFG.service.port}"
 
 
 def health() -> dict | None:
@@ -30,7 +30,7 @@ def encode(texts: list[str]) -> np.ndarray:
     """L2-normalized float16 embeddings in input order. Two requests are in flight, so the service never waits for the next one."""
     if health() is None:
         raise SystemExit("the embedding service is not ready; start it with: uv run esgnews embed serve, check with: uv run esgnews embed status")
-    step = int(CFG["service"]["chunk"])
+    step = CFG.service.chunk
     chunks = [texts[i:i + step] for i in range(0, len(texts), step)]
     with ThreadPoolExecutor(2) as ex:
         parts = list(ex.map(_post, chunks))

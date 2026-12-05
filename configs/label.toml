@@ -1,0 +1,34 @@
+# Labeling parameters. An LLM (the teacher) labels the articles of data/samples/sample.parquet, or of a gold set of data/gold/, in the order of the `order` column; answers go to data/labels/.
+# The label schema below is provisional: change it here and run `label batch submit --redo` to replace the labels made under the old one.
+
+[task]
+impact_types = ["opportunity", "risk", "cannot_distinguish"]  # values of "impact_type"; "none" is added for an article with no ESG event
+instruction = """You classify financial news articles by the ESG event they report, using the MSCI ESG key issue framework. You get the article's date, title and full text, and you answer with one JSON object and nothing else.
+
+"issue": the key issue that the main event of the article is about, written exactly as in the list below; "none" when the article reports no ESG event.
+"impact_type": from the ESG point of view, what the main event means for the company it is about: "opportunity" (good for the company's ESG standing, or an ESG-related business opportunity), "risk" (bad for it, or an ESG-related exposure), "cannot_distinguish" (the event is ESG-related but you cannot tell whether it is good or bad); "none" when "issue" is "none"."""
+
+# The 35 MSCI ESG key issues (the framework of the ML-ESG shared tasks), by pillar; the values of "issue", with "none" added.
+[task.issues]
+environmental = ["Carbon Emissions", "Product Carbon Footprint", "Financing Environmental Impact", "Climate Change Vulnerability", "Water Stress", "Biodiversity & Land Use", "Raw Material Sourcing", "Toxic Emissions & Waste", "Packaging Material & Waste", "Electronic Waste", "Opportunities in Clean Tech", "Opportunities in Green Building", "Opportunities in Renewable Energy"]
+social = ["Labor Management", "Health & Safety", "Human Capital Development", "Supply Chain Labor Standards", "Product Safety & Quality", "Chemical Safety", "Consumer Financial Protection", "Privacy & Data Security", "Responsible Investment", "Health & Demographic Risk", "Controversial Sourcing", "Community Relations", "Access to Communications", "Access to Finance", "Access to Health Care", "Opportunities in Nutrition & Health"]
+governance = ["Ownership & Control", "Board", "Pay", "Accounting", "Business Ethics", "Tax Transparency"]
+
+[run]
+chars = 0                 # characters of the article text sent; 0 sends it whole
+max_tokens = 2048         # longest answer, in tokens (for Gemini the thinking tokens count against it)
+temperature = 0.0
+
+[gemini]
+project = "project-c1446e12-ffa7-4afc-ab1"  # Google Cloud project billed for the calls; sign in once with: gcloud auth application-default login
+location = "global"
+model = "gemini-4-hydrogen"
+thinking = "low"          # thinking level (Flash-Lite models: minimal, low, medium, high; Gemini 4: low, medium, high, xhigh); thinking tokens are billed as output
+price_in = 1.50           # USD per million input tokens, for the cost estimate
+price_out = 7.50          # USD per million output tokens, thinking included
+
+[batch]
+bucket = "esgnews"        # Cloud Storage bucket for the request and result files of batch jobs; region us-central1, soft delete off
+prefix = "label"          # folder in the bucket
+chunk = 20              # articles per batch job; a job with fewer than 1,000 requests is mostly fixed overhead (a small value such as 20 is for a test run; a changed chunk makes the run a different one, so submit needs --redo)
+discount = 0.5            # share of the price that batch inference costs, for the cost estimate

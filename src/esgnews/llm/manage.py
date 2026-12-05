@@ -40,24 +40,24 @@ def _download(url: str, dest: Path, size: int, sha256: str | None) -> None:
     if dest.exists() and dest.stat().st_size == size:
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fetch(url, dest, size, int(DATA_CFG["download"]["conns"]))
+    fetch(url, dest, size, DATA_CFG.download.conns)
     if sha256 and _sha256(dest) != sha256:
         dest.unlink()
         raise SystemExit(f"{dest.name}: SHA-256 mismatch; the file was removed, run the command again")
 
 
 def _server_binary() -> Path | None:
-    found = sorted((BIN / CFG["llama_cpp"]["tag"]).rglob("llama-server"))
+    found = sorted((BIN / CFG.llama_cpp.tag).rglob("llama-server"))
     return found[0] if found else None
 
 
 def _model_path() -> Path:
-    return MODELS / MODEL["file"]
+    return MODELS / MODEL.file
 
 
 def install() -> None:
     """Download llama.cpp (CUDA build) and the GGUF model into data/llm/; finished downloads are skipped."""
-    tag, build = CFG["llama_cpp"]["tag"], CFG["llama_cpp"]["build"]
+    tag, build = CFG.llama_cpp.tag, CFG.llama_cpp.build
     if _server_binary() is None:
         release = _fetch_json(f"https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/{tag}")
         names = [f"llama-{tag}-bin-ubuntu-{build}.tar.gz", f"cudart-llama-{tag}-bin-ubuntu-{build}.tar.gz"]
@@ -79,12 +79,12 @@ def install() -> None:
             raise SystemExit(f"no llama-server found in {target}")
     m = MODEL
     if not _model_path().exists():
-        tree = _fetch_json(f"https://huggingface.co/api/models/{m['repo']}/tree/main")
-        entry = next((e for e in tree if e["path"] == m["file"]), None)
+        tree = _fetch_json(f"https://huggingface.co/api/models/{m.repo}/tree/main")
+        entry = next((e for e in tree if e["path"] == m.file), None)
         if entry is None:
-            raise SystemExit(f"{m['repo']} has no file {m['file']}; check [model] in configs/llm.toml")
-        print(f"[llm] {m['repo']}/{m['file']}")
-        _download(f"https://huggingface.co/{m['repo']}/resolve/main/{m['file']}", _model_path(), int(entry["size"]), (entry.get("lfs") or {}).get("oid"))
+            raise SystemExit(f"{m.repo} has no file {m.file}; check [model] in configs/llm.toml")
+        print(f"[llm] {m.repo}/{m.file}")
+        _download(f"https://huggingface.co/{m.repo}/resolve/main/{m.file}", _model_path(), int(entry["size"]), (entry.get("lfs") or {}).get("oid"))
     print(f"[llm] installed: {_server_binary()}, {_model_path()}")
 
 
@@ -94,11 +94,10 @@ def _load() -> dict | None:
 
 def _command(binary: Path) -> list[str]:
     sv, m = SERVER, MODEL
-    cmd = [str(binary), "-m", str(_model_path()), "--alias", m["alias"], "--host", sv["host"], "--port", str(sv["port"]),
-           "-c", str(sv["context"]), "--parallel", str(sv["parallel"]), "-ngl", "99", "-t", str(sv["threads"]),
-           "-b", str(sv["batch"]), "-ub", str(sv["ubatch"]), "-fa", "on", "--cache-type-k", sv["cache_type"], "--cache-type-v", sv["cache_type"],
-           "--jinja", *m.get("extra_args", [])]
-    return cmd
+    return [str(binary), "-m", str(_model_path()), "--alias", m.alias, "--host", sv.host, "--port", str(sv.port),
+            "-c", str(sv.context), "--parallel", str(sv.parallel), "-ngl", "99", "-t", str(sv.threads),
+            "-b", str(sv.batch), "-ub", str(sv.ubatch), "-fa", "on", "--cache-type-k", sv.cache_type, "--cache-type-v", sv.cache_type,
+            "--jinja", *m.extra_args]
 
 
 def start() -> None:
@@ -112,15 +111,15 @@ def start() -> None:
     emb = json.loads(EMBED_REGISTRY.read_text()) if EMBED_REGISTRY.exists() else None
     if emb and _alive(emb["pid"]):
         raise SystemExit("the embedding service is running and holds GPU memory; stop it first: uv run esgnews embed stop")
-    libs = sorted({str(p.parent) for p in (BIN / CFG["llama_cpp"]["tag"]).rglob("*.so*")})
+    libs = sorted({str(p.parent) for p in (BIN / CFG.llama_cpp.tag).rglob("*.so*")})
     old = os.environ.get("LD_LIBRARY_PATH")
     env = {**os.environ, "LD_LIBRARY_PATH": ":".join([*libs, WSL_LIBS, *([old] if old else [])])}
     RUN.mkdir(parents=True, exist_ok=True)
-    port = int(SERVER["port"])
+    port = SERVER.port
     log = RUN / f"llm-{port}.log"
     p = subprocess.Popen(_command(binary), stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
     REGISTRY.write_text(json.dumps({"port": port, "pid": p.pid}))  # written at once, so stop works after an interruption
-    print(f"loading {MODEL['alias']} on port {port} ...", end="", flush=True)
+    print(f"loading {MODEL.alias} on port {port} ...", end="", flush=True)
     t0 = time.time()
     while not health():
         if p.poll() is not None or time.time() - t0 > READY_TIMEOUT:

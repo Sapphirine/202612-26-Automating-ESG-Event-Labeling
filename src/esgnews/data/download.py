@@ -19,10 +19,10 @@ from .config import CFG
 from .progress import Bar
 from .registry import Source
 
-DL = CFG["download"]
+DL = CFG.download
 HEADERS = {"User-Agent": "esgnews/0.1"}
-CHUNK = DL["chunk_mb"] << 20
-BLOCK = DL["block_mb"] << 20
+CHUNK = DL.chunk_mb << 20
+BLOCK = DL.block_mb << 20
 
 
 class _Stopped(Exception):
@@ -41,7 +41,7 @@ def probe(url: str) -> int:
 def get_range(url: str, start: int, end: int, sink: Callable[[int, bytes], None], stop: threading.Event | None = None) -> None:
     """Download bytes [start, end] and hand each block to sink(offset, data); on error, retry from the position already received."""
     pos = start
-    for attempt in range(DL["retries"]):
+    for attempt in range(DL.retries):
         try:
             req = urllib.request.Request(url, headers={**HEADERS, "Range": f"bytes={pos}-{end}"})
             with urllib.request.urlopen(req, timeout=60) as r:
@@ -56,7 +56,7 @@ def get_range(url: str, start: int, end: int, sink: Callable[[int, bytes], None]
                 raise OSError("incomplete data")
             return
         except (OSError, http.client.HTTPException):
-            if attempt == DL["retries"] - 1:
+            if attempt == DL.retries - 1:
                 raise
             time.sleep(2**attempt)
 

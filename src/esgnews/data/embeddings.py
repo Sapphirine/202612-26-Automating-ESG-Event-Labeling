@@ -37,15 +37,15 @@ def _progress(label: str, done: int, total: int, t0: float, final: bool = False)
 
 def _bodies() -> None:
     """Write the distinct bodies, sorted by body_id, in row groups of embeddings.shard_rows."""
-    ST = CFG["stage"]
+    ST = CFG.stage
     TMP.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(config={"threads": str(ST["threads"]), "memory_limit": ST["memory_limit"], "temp_directory": str(TMP)})
+    con = duckdb.connect(config={"threads": str(ST.threads), "memory_limit": ST.memory_limit, "temp_directory": str(TMP)})
     con.execute("SET enable_progress_bar = true")
     con.execute("SET enable_progress_bar_print = false")
     tmp = BODIES.with_name(BODIES.name + ".tmp")
     _run(con, f"""COPY (SELECT substr(md5(body), 1, 16) AS body_id, any_value(body) AS body
                   FROM read_parquet('{NEWS}/*/*.parquet') GROUP BY 1 ORDER BY 1)
-                  TO '{tmp}' (FORMAT parquet, COMPRESSION {ST['compression']}, ROW_GROUP_SIZE {int(CFG['embeddings']['shard_rows'])})""",
+                  TO '{tmp}' (FORMAT parquet, COMPRESSION {ST.compression}, ROW_GROUP_SIZE {CFG.embeddings.shard_rows})""",
          "distinct bodies")
     tmp.replace(BODIES)
 
@@ -78,7 +78,7 @@ def embed(redo: bool) -> None:
         v = client.encode([b[:cap] for b in t["body"].to_pylist()])
         arr = pa.FixedSizeListArray.from_arrays(pa.array(v.reshape(-1), type=pa.float16()), int(meta["dim"]))
         tmp = EMBEDDINGS / f"emb-{k:05d}.parquet.tmp"
-        pq.write_table(pa.table({"body_id": t["body_id"], "emb": arr}), tmp, compression=CFG["stage"]["compression"])
+        pq.write_table(pa.table({"body_id": t["body_id"], "emb": arr}), tmp, compression=CFG.stage.compression)
         tmp.replace(EMBEDDINGS / f"emb-{k:05d}.parquet")
         _progress("shards", n + 1, len(todo), t0, final=n + 1 == len(todo))
     print(f"[embeddings] {n_shards} shards in {EMBEDDINGS}")

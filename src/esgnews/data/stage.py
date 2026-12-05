@@ -2,13 +2,12 @@
 
 Two passes over the CSV. Pass 1 counts how many rows break each rule (and samples some of their titles) without writing anything;
 pass 2 writes the rows that pass every rule, with exact duplicates removed within a ticker. One article tagged with several tickers
-stays as one row per ticker. Near-duplicates are not removed here: the train/validation/test split keeps them in one split, and whether a
-company is really the subject of an article is decided at the labeling stage. The raw file is never modified, and the output is built in <output>.tmp and renamed at the end,
+stays as one row per ticker. Near-duplicates are not removed here: the train/validation/test split keeps them in one split, and which companies an article
+is about is not decided here (it is a task of its own). The raw file is never modified, and the output is built in <output>.tmp and renamed at the end,
 so an interrupted run leaves no half-written output.
 """
 
 import json
-import re
 import shutil
 import sys
 import threading
@@ -22,7 +21,7 @@ from ..paths import NEWS, TMP
 from .config import CFG
 from .registry import Source
 
-ST, FL, SUB = CFG["stage"], CFG["filter"], CFG["subset"]
+ST, FL, SUB = CFG.stage, CFG.filter, CFG.subset
 
 # canonical column -> column of the raw file (the raw file's row index and four summary columns are not used)
 RAW_COLUMNS = {"date": "Date", "title": "Article_title", "ticker": "Stock_symbol", "url": "Url",
@@ -88,32 +87,30 @@ def _normalize(con: duckdb.DuckDBPyConnection, files: str, rejects: bool) -> Non
 def _rules() -> dict[str, str]:
     """The enabled filter rules as SQL conditions that are true for a row to DROP."""
     r: dict[str, str] = {}
-    if FL["require_ticker"]:
+    if FL.require_ticker:
         r["no_ticker"] = "ticker IS NULL"
-    if FL["min_title_chars"] > 0:
-        r["short_title"] = f"coalesce(length(title), 0) < {int(FL['min_title_chars'])}"
-    if FL["min_body_chars"] > 0:
-        r["short_body"] = f"coalesce(length(body), 0) < {int(FL['min_body_chars'])}"
-    if FL["max_cyrillic_share"] < 1:
+    if FL.min_title_chars > 0:
+        r["short_title"] = f"coalesce(length(title), 0) < {FL.min_title_chars}"
+    if FL.min_body_chars > 0:
+        r["short_body"] = f"coalesce(length(body), 0) < {FL.min_body_chars}"
+    if FL.max_cyrillic_share < 1:
         txt = "(coalesce(title, '') || ' ' || substr(coalesce(body, ''), 1, 1000))"
-        r["cyrillic"] = f"length(regexp_replace({txt}, '[^{CYRILLIC}]', '', 'g')) > {float(FL['max_cyrillic_share'])} * length({txt})"
-    if FL["date_min"] or FL["date_max"]:
+        r["cyrillic"] = f"length(regexp_replace({txt}, '[^{CYRILLIC}]', '', 'g')) > {FL.max_cyrillic_share} * length({txt})"
+    if FL.date_min or FL.date_max:
         cond = ["date IS NULL"]
-        if FL["date_min"]:
-            cond.append(f"date < DATE '{date.fromisoformat(FL['date_min'])}'")
-        if FL["date_max"]:
-            cond.append(f"date > DATE '{date.fromisoformat(FL['date_max'])}'")
+        if FL.date_min:
+            cond.append(f"date < DATE '{date.fromisoformat(FL.date_min)}'")
+        if FL.date_max:
+            cond.append(f"date > DATE '{date.fromisoformat(FL.date_max)}'")
         r["bad_date"] = " OR ".join(cond)
-    if SUB["tickers"]:
-        if not all(re.fullmatch(r"[A-Z0-9.\-]+", t) for t in SUB["tickers"]):
-            raise SystemExit("subset.tickers must be upper-case ticker symbols")
-        r["not_in_subset"] = "coalesce(ticker NOT IN (" + ", ".join(f"'{t}'" for t in SUB["tickers"]) + "), true)"
+    if SUB.tickers:
+        r["not_in_subset"] = "coalesce(ticker NOT IN (" + ", ".join(f"'{t}'" for t in SUB.tickers) + "), true)"
     return r
 
 
 def _count(con: duckdb.DuckDBPyConnection, rules: dict[str, str], drop: str) -> dict:
     """Pass 1: one scan that counts the rows in, the rows failing each rule (independently), the rows passing all, and the distinct (ticker, url) keys among them."""
-    k = int(ST["sample_titles"])
+    k = ST.sample_titles
     sel = ["count(*)", f"count(*) FILTER (WHERE NOT ({drop}))",
            f"count(DISTINCT coalesce(ticker, '') || '|' || coalesce(url, title, '')) FILTER (WHERE NOT ({drop}))"]
     for e in rules.values():
@@ -149,7 +146,7 @@ def _write(con: duckdb.DuckDBPyConnection, drop: str, cols: list[str], dest: Pat
                                        ORDER BY length(body) DESC NULLS LAST, url, hash(body)) = 1
         )
     ) TO '{dest}' (FORMAT parquet, PARTITION_BY (ticker), WRITE_PARTITION_COLUMNS true,
-                   COMPRESSION {ST['compression']}, ROW_GROUP_SIZE {int(ST['row_group_size'])})"""
+                   COMPRESSION {ST.compression}, ROW_GROUP_SIZE {ST.row_group_size})"""
     return _run(con, sql, "pass 2")[0][0]
 
 
@@ -183,14 +180,14 @@ def stage(src: Source, input_files: str | None, output: Path | None, redo: bool)
         shutil.rmtree(out)
     shutil.rmtree(tmp, ignore_errors=True)
 
-    cols = list(ST["keep_columns"])
+    cols = list(ST.keep_columns)
     if "ticker" not in cols or not set(cols) <= set(RAW_COLUMNS):
         raise SystemExit(f"stage.keep_columns must include ticker and only use: {', '.join(RAW_COLUMNS)}")
     rules = _rules()
     drop = " OR ".join(f"({e})" for e in rules.values()) or "false"
 
     TMP.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(config={"threads": str(ST["threads"]), "memory_limit": ST["memory_limit"],
+    con = duckdb.connect(config={"threads": str(ST.threads), "memory_limit": ST.memory_limit,
                                  "temp_directory": str(TMP), "preserve_insertion_order": "false"})
     con.execute("SET enable_progress_bar = true")
     con.execute("SET enable_progress_bar_print = false")  # progress is read by _run, not printed by DuckDB
@@ -207,7 +204,7 @@ def stage(src: Source, input_files: str | None, output: Path | None, redo: bool)
     tmp.replace(out)
 
     report = {"source": src.name, "input": files, "output": str(out), "seconds": round(time.time() - t0),
-              "settings": {"filter": FL, "subset": SUB, "keep_columns": cols},
+              "settings": {"filter": FL.model_dump(), "subset": SUB.model_dump(), "keep_columns": cols},
               "rows_in": r["rows_in"], "csv_rows_rejected": r["csv_rejects"], "rules": r["rules"],
               "rows_after_rules": r["rows_pass"],
               "duplicates_removed": {"same_ticker_url": r["rows_pass"] - r["keys"], "same_ticker_date_title": r["keys"] - n_out},
@@ -215,7 +212,7 @@ def stage(src: Source, input_files: str | None, output: Path | None, redo: bool)
     rp = out.with_name(out.name + ".report.json")
     rp.write_text(json.dumps(report, indent=2, ensure_ascii=False))
 
-    print(f"  rows failing each rule (independent counts; a row can fail several):")
+    print("  rows failing each rule (independent counts; a row can fail several):")
     for k, v in r["rules"].items():
         print(f"    {k:<14}{v['rows_failing']:>12,}")
     d = report["duplicates_removed"]

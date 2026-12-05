@@ -6,10 +6,9 @@
 The unit is the distinct body: a story tagged with several tickers is drawn at most once, under one randomly chosen ticker.
 The sample has two parts:
 
-  random    stratified by year (quota of a year proportional to its row count ** year_exponent), then random. Unbiased within a year;
-            validation and test are cut from this part only.
+  random    stratified by year (quota of a year proportional to its row count ** year_exponent), then random. Unbiased within a year.
   coverage  the corpus embeddings are clustered (spherical k-means), and articles are taken round-robin over the clusters, so that
-            rare topics are not drowned by the bulk of ordinary news. Training data only.
+            rare topics are not drowned by the bulk of ordinary news.
 
 In both parts an article is rejected when its ticker already has ticker_cap * size articles, or when its cosine similarity
 to an article drawn earlier reaches dup_cos; so a story republished or rewritten almost word for word enters at most once. Recurring templates whose
@@ -32,7 +31,7 @@ from .config import CFG
 from .embeddings import META
 from .stage import _run
 
-SM, ST = CFG["sample"], CFG["stage"]
+SM, ST = CFG.sample, CFG.stage
 SAMPLE = SAMPLES / "sample.parquet"
 
 
@@ -58,7 +57,7 @@ def _pool(con: duckdb.DuckDBPyConnection, seed: int) -> pa.Table:
     return con.execute(f"""
         SELECT article_id, substr(md5(body), 1, 16) AS body_id, ticker, year(date) AS year
         FROM read_parquet('{NEWS}/*/*.parquet', hive_partitioning = true)
-        WHERE length(body) >= {int(SM['min_body_chars'])}
+        WHERE length(body) >= {SM.min_body_chars}
         QUALIFY row_number() OVER (PARTITION BY body_id ORDER BY hash(article_id || '{seed}')) = 1""").to_arrow_table()
 
 
@@ -153,21 +152,21 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
     SAMPLES.mkdir(parents=True, exist_ok=True)
     if SAMPLE.exists() and not redo:
         raise SystemExit(f"{SAMPLE} exists; use --redo to draw it again")
-    size = int(size or SM["size"])
-    share = float(SM["random_share"] if random_share is None else random_share)
+    size = int(size or SM.size)
+    share = float(SM.random_share if random_share is None else random_share)
     n_random = round(size * share)
-    tcap = max(1, math.ceil(float(SM["ticker_cap"]) * size))
-    seed = int(SM["seed"])
+    tcap = max(1, math.ceil(SM.ticker_cap * size))
+    seed = SM.seed
     rng = np.random.default_rng(seed)
     t0 = time.time()
 
-    print(f"[sample] {size} articles ({n_random} random, {size - n_random} coverage), at most {tcap} per ticker, similarity limit {SM['dup_cos']}")
+    print(f"[sample] {size} articles ({n_random} random, {size - n_random} coverage), at most {tcap} per ticker, similarity limit {SM.dup_cos}")
     print("[sample] loading embeddings")
     ids, emb = _load_embeddings()
 
     print("[sample] collecting the candidate bodies")
     TMP.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(config={"threads": str(ST["threads"]), "memory_limit": ST["memory_limit"], "temp_directory": str(TMP)})
+    con = duckdb.connect(config={"threads": str(ST.threads), "memory_limit": ST.memory_limit, "temp_directory": str(TMP)})
     con.execute("SET enable_progress_bar = true")
     con.execute("SET enable_progress_bar_print = false")
     pool = _pool(con, seed)
@@ -181,15 +180,16 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
     n = len(body_id)
     print(f"[sample] {n} candidate bodies  {int(time.time() - t0)}s")
 
-    drawer = _Drawer(emb, size, tcap, float(SM["dup_cos"]))
+    drawer = _Drawer(emb, size, tcap, SM.dup_cos)
     years, counts = np.unique(year, return_counts=True)
-    quota = _year_quotas(dict(zip(years.tolist(), counts.tolist())), n_random, float(SM["year_exponent"]))
+    pool_years = dict(zip(years.tolist(), counts.tolist()))
+    quota = _year_quotas(pool_years, n_random, SM.year_exponent)
     picked_random = drawer.draw(rng.permutation(n), emb_row, year, quota, ticker)
     print(f"[sample] random part: {len(picked_random)}/{n_random}  {int(time.time() - t0)}s")
 
-    k = int(SM["clusters"])
-    fit = rng.choice(n, min(int(SM["cluster_fit_rows"]), n), replace=False)
-    centers = _kmeans(_normalize(emb[emb_row[fit]]), k, int(SM["cluster_iters"]), rng)
+    k = SM.clusters
+    fit = rng.choice(n, min(SM.cluster_fit_rows, n), replace=False)
+    centers = _kmeans(_normalize(emb[emb_row[fit]]), k, SM.cluster_iters, rng)
     cluster = _assign(emb, emb_row, centers)
     print(f"[sample] {k} clusters fitted and assigned  {int(time.time() - t0)}s")
 
@@ -215,18 +215,16 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
                     "order": np.concatenate([rank_random, np.arange(len(picked_cov))]).astype(np.int32)},
                    schema=pa.schema([("article_id", pa.string()), ("part", pa.string()), ("cluster", pa.int32()), ("order", pa.int32())]))
     con.register("sel", sel)
-    out = SAMPLE
-    tmp = out.with_name(out.name + ".tmp")
+    tmp = SAMPLE.with_name(SAMPLE.name + ".tmp")
     _run(con, f"""COPY (SELECT n.article_id, substr(md5(n.body), 1, 16) AS body_id, n.ticker, n.date, year(n.date) AS year, n.title, n.url, n.body,
                   s.part, s.cluster, s."order"
                   FROM read_parquet('{NEWS}/*/*.parquet', hive_partitioning = true) n JOIN sel s USING (article_id) ORDER BY n.article_id)
-                  TO '{tmp}' (FORMAT parquet, COMPRESSION {ST['compression']})""", "sample rows")
-    tmp.replace(out)
+                  TO '{tmp}' (FORMAT parquet, COMPRESSION {ST.compression})""", "sample rows")
+    tmp.replace(SAMPLE)
 
-    pool_years = dict(zip(years.tolist(), counts.tolist()))
     report = {
         "size": size, "drawn": len(pick), "random_share": share, "ticker_cap_articles": tcap, "candidate_bodies": n,
-        "params": {k_: SM[k_] for k_ in ("min_body_chars", "year_exponent", "ticker_cap", "dup_cos", "clusters", "cluster_fit_rows", "cluster_iters", "seed")},
+        "params": SM.model_dump(exclude={"size", "random_share"}),
         "drawn_per_part": {"random": len(picked_random), "coverage": len(picked_cov)},
         "rejected": drawer.rejected,
         "random_part_per_year": {str(y): {"pool": pool_years[y], "quota": quota[y], "drawn": int((year[picked_random] == y).sum())} for y in sorted(pool_years)},
@@ -235,4 +233,4 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
         "top_tickers": sorted(((t, int((ticker[pick] == t).sum())) for t in np.unique(ticker[pick])), key=lambda x: -x[1])[:10],
     }
     (SAMPLES / "sample.report.json").write_text(json.dumps(report, indent=1))
-    print(f"[sample] {len(pick)} articles in {out}  ({int(time.time() - t0)}s); report: {SAMPLES / 'sample.report.json'}")
+    print(f"[sample] {len(pick)} articles in {SAMPLE}  ({int(time.time() - t0)}s); report: {SAMPLES / 'sample.report.json'}")

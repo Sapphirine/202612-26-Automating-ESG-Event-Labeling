@@ -28,7 +28,7 @@ def serve(port: int) -> None:
             self.wfile.write(body)
 
         def do_GET(self) -> None:
-            info = {"model": M["repo"], "dim": emb.dim, "max_length": M["max_length"], "dtype": M["dtype"]}
+            info = {"model": M.repo, "dim": emb.dim, "max_length": M.max_length, "dtype": M.dtype}
             self._send(json.dumps(info).encode(), "application/json")
 
         def do_POST(self) -> None:
@@ -40,8 +40,8 @@ def serve(port: int) -> None:
         def log_message(self, *args) -> None:
             pass
 
-    print(f"serving {M['repo']} (dim {emb.dim}) on port {port}", flush=True)
-    ThreadingHTTPServer((CFG["service"]["host"], port), H).serve_forever()
+    print(f"serving {M.repo} (dim {emb.dim}) on port {port}", flush=True)
+    ThreadingHTTPServer((CFG.service.host, port), H).serve_forever()
 
 
 if __name__ == "__main__":

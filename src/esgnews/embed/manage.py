@@ -58,7 +58,7 @@ def start() -> None:
         raise SystemExit("the service is already running; stop it first: uv run esgnews embed stop")
     uv, env = _launch_env()
     RUN.mkdir(parents=True, exist_ok=True)
-    port = int(CFG["service"]["port"])
+    port = CFG.service.port
     log = RUN / f"embed-{port}.log"
     p = subprocess.Popen([*uv, "python", "-m", "esgnews.embed.server", "--port", str(port)],
                          stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
