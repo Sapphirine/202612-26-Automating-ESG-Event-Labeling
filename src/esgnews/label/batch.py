@@ -32,7 +32,7 @@ class Job(BaseModel):
 
 
 class Registry(BaseModel):
-    fingerprint: str = ""  # of the request the jobs were made with; empty for a registry from before fingerprints
+    fingerprint: str = ""  # of the request the jobs were made with
     chunk: int = 0  # articles per job; the jobs of a run all have this size, but the last one of a source read to its end
     source: str = "sample"  # what the run labels: the sample or a gold set
     jobs: list[Job] = []
@@ -50,10 +50,7 @@ def _file(name: str):
 
 def _load(name: str) -> Registry:
     f = _file(name)
-    if not f.exists():
-        return Registry()
-    data = json.loads(f.read_text())
-    return Registry.model_validate({"jobs": data} if isinstance(data, list) else data)
+    return Registry.model_validate_json(f.read_text()) if f.exists() else Registry()
 
 
 def _save(name: str, reg: Registry) -> None:
@@ -94,15 +91,20 @@ def _uri(name: str, what: str, chunk: int) -> str:
     return f"gs://{BATCH.bucket}/{BATCH.prefix}/{name}/{what}/chunk-{chunk:05d}" + (".jsonl" if what == "in" else "/")
 
 
-def _discard(name: str, reg: Registry) -> None:
-    """Cancel the unfinished jobs of a run, delete its files in the bucket, its registry and its labels, so that the run can start again."""
-    client, bucket = vertex_client(), _bucket()
+def _cancel_unfinished(reg: Registry) -> None:
+    client = vertex_client()
     for j in reg.jobs:
         if j.state not in TERMINAL:
             try:
                 client.batches.cancel(name=j.name)
             except Exception as e:  # a job that finished meanwhile cannot be cancelled
                 print(f"[batch] could not cancel chunk {j.chunk}: {type(e).__name__}: {str(e)[:120]}")
+
+
+def _discard(name: str, reg: Registry) -> None:
+    """Cancel the unfinished jobs of a run, delete its files in the bucket, its registry and its labels, so that the run can start again."""
+    bucket = _bucket()
+    _cancel_unfinished(reg)
     blobs = list(bucket.list_blobs(prefix=f"{BATCH.prefix}/{name}/"))
     for b in blobs:
         b.delete()
@@ -182,6 +184,16 @@ def status(name: str | None, source: str = "sample") -> None:
         print(f"chunk {j.chunk:>5}  {j.state:<22}{'fetched' if j.fetched else ''}")
 
 
+def cancel(name: str | None, source: str = "sample") -> None:
+    """Cancel the unfinished jobs of a run; its files in the bucket, its registry and its labels stay."""
+    name = run_name(name, source)
+    reg = _load(name)
+    if not reg.jobs:
+        raise SystemExit(f"no batch jobs for run {name}")
+    _cancel_unfinished(reg)
+    status(name, source)
+
+
 def _record(line: dict, by_key: dict[str, list[Article]], model: str) -> Record | None:
     """The Record for one result line, or None when no article of the chunk made that request."""
     try:
@@ -225,10 +237,9 @@ def fetch(name: str | None, source: str = "sample") -> None:
         by_key: dict[str, list[Article]] = {}
         for a in articles(reg.chunk, j.chunk * reg.chunk, reg.source):
             by_key.setdefault(_key(prompt.user(a)), []).append(a)
-        recs = []
-        for blob in bucket.list_blobs(prefix=j.dest.removeprefix(f"gs://{BATCH.bucket}/")):
-            if blob.name.endswith(".jsonl"):
-                recs += [r for ln in blob.download_as_text().splitlines() if ln.strip() and (r := _record(json.loads(ln), by_key, GEMINI.model))]
+        blobs = [b for b in bucket.list_blobs(prefix=j.dest.removeprefix(f"gs://{BATCH.bucket}/")) if b.name.endswith(".jsonl")]
+        folder = max((b.name.rsplit("/", 1)[0] for b in blobs), default="")  # a job writes into its own prediction-model-<time> folder under dest; the latest is this job's, an older one is the output of an earlier job
+        recs = [r for b in blobs if b.name.startswith(folder + "/") for ln in b.download_as_text().splitlines() if ln.strip() and (r := _record(json.loads(ln), by_key, GEMINI.model))]
         with (LABELS / f"{name}.jsonl").open("a") as out:
             out.writelines(r.model_dump_json() + "\n" for r in recs)
         j.fetched = True

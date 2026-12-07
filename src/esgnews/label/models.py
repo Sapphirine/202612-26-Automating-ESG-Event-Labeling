@@ -20,7 +20,8 @@ class Record(BaseModel):
     article_id: str
     body_id: str
     model: str
-    issue: str | None = None  # MSCI key issue of the main event, or "none"
+    issues: list[str] = Field(default_factory=list)  # MSCI key issues of the article, the most relevant first; ["none"] with no event
+    scope: str | None = None  # whom the article is about: company, industry or general; "none" with no ESG matter
     impact_type: str | None = None  # opportunity, risk or cannot_distinguish; "none" with no event
     error: str | None = None
     raw: str = ""

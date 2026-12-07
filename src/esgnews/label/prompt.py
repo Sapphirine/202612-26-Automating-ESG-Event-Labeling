@@ -1,7 +1,7 @@
 """What the teacher is asked and how its answer is read: the instruction and the answer model follow [task] of configs/label.toml."""
 from typing import Literal
 
-from pydantic import BaseModel, ValidationError, create_model, model_validator
+from pydantic import BaseModel, Field, ValidationError, create_model, model_validator
 
 from .config import RUN, TASK
 from .models import Article, Record
@@ -10,19 +10,25 @@ NONE = "none"  # the answer for an article that reports no ESG event
 ISSUES = [i for issues in TASK.issues.values() for i in issues]
 PILLAR_OF = {i: pillar for pillar, issues in TASK.issues.items() for i in issues}
 
-SYSTEM = TASK.instruction + "\n\nThe key issues, by pillar:\n" + "\n".join(f"- {p}: {', '.join(v)}" for p, v in TASK.issues.items())
+SYSTEM = TASK.instruction.format(max_issues=TASK.max_issues) + "\n\nThe key issues, by pillar:\n" + "\n".join(
+    f"{p}:\n" + "\n".join(f"- {i}" for i in issues) for p, issues in TASK.issues.items())
 
 
 class _Answer(BaseModel):
     @model_validator(mode="after")
-    def _both_or_neither(self):
-        if (self.issue == NONE) != (self.impact_type == NONE):
-            raise ValueError('"issue" and "impact_type" must both be "none", or neither')
+    def _consistent(self):
+        if len(set(self.issues)) != len(self.issues):
+            raise ValueError('"issues" must not repeat an issue')
+        if NONE in self.issues and len(self.issues) > 1:
+            raise ValueError('"none" must be the only entry of "issues"')
+        if len({self.issues == [NONE], self.scope == NONE, self.impact_type == NONE}) > 1:
+            raise ValueError('"issues", "scope" and "impact_type" must all be "none", or none of them')
         return self
 
 
 Label: type[BaseModel] = create_model(  # the answer the teacher must give
-    "Label", __base__=_Answer, issue=(Literal[tuple([*ISSUES, NONE])], ...), impact_type=(Literal[tuple([*TASK.impact_types, NONE])], ...))
+    "Label", __base__=_Answer, issues=(list[Literal[tuple([*ISSUES, NONE])]], Field(min_length=1, max_length=TASK.max_issues)),
+    scope=(Literal[tuple([*TASK.scopes, NONE])], ...), impact_type=(Literal[tuple([*TASK.impact_types, NONE])], ...))
 SCHEMA = Label.model_json_schema()
 
 

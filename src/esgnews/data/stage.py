@@ -9,16 +9,15 @@ so an interrupted run leaves no half-written output.
 
 import json
 import shutil
-import sys
-import threading
 import time
 from datetime import date
 from pathlib import Path
 
 import duckdb
 
-from ..paths import NEWS, TMP
+from ..paths import NEWS
 from .config import CFG
+from .db import connect, run
 from .registry import Source
 
 ST, FL, SUB = CFG.stage, CFG.filter, CFG.subset
@@ -32,46 +31,6 @@ EMPTY = "'', 'null', 'none', 'nan'"  # spellings of a missing value in the raw f
 
 def _clean(col: str) -> str:
     return f"CASE WHEN lower(trim({col})) IN ({EMPTY}) THEN NULL ELSE trim({col}) END"
-
-
-def _run(con: duckdb.DuckDBPyConnection, sql: str, label: str) -> list:
-    """Run a query in a worker thread and show DuckDB's progress estimate until it finishes.
-
-    The estimate follows the scan of the input; at 100 % the query may still be sorting or writing, which the display says.
-    """
-    box: dict = {}
-
-    def work() -> None:
-        try:
-            box["rows"] = con.execute(sql).fetchall()
-        except BaseException as e:  # re-raised in the calling thread
-            box["err"] = e
-
-    t = threading.Thread(target=work, daemon=True)
-    t.start()
-    tty = sys.stdout.isatty()
-    t0 = time.time()
-    try:
-        while t.is_alive():
-            pct = con.query_progress()
-            el = int(time.time() - t0)
-            frac = min(max(pct, 0.0), 100.0) / 100
-            bar = "#" * int(24 * frac) + "." * (24 - int(24 * frac))
-            note = f"{pct:5.1f}%" if 0 <= pct < 99.95 else "finishing (sorting / writing)" if pct >= 99.95 else "starting"
-            line = f"  {label} [{bar}] {note}  elapsed {el // 60}m{el % 60:02d}s"
-            print("\r" + line + "\033[K" if tty else line, end="" if tty else "\n", flush=True)
-            t.join(0.5 if tty else 30)
-    except KeyboardInterrupt:
-        con.interrupt()
-        raise
-    if "err" not in box and tty:  # the estimate is only a scan heuristic; a finished query is complete by definition
-        el = int(time.time() - t0)
-        print("\r" + f"  {label} [{'#' * 24}] 100.0%  elapsed {el // 60}m{el % 60:02d}s" + "\033[K", end="")
-    if tty:
-        print()
-    if "err" in box:
-        raise box["err"]
-    return box["rows"]
 
 
 def _normalize(con: duckdb.DuckDBPyConnection, files: str, rejects: bool) -> None:
@@ -115,7 +74,7 @@ def _count(con: duckdb.DuckDBPyConnection, rules: dict[str, str], drop: str) -> 
            f"count(DISTINCT coalesce(ticker, '') || '|' || coalesce(url, title, '')) FILTER (WHERE NOT ({drop}))"]
     for e in rules.values():
         sel += [f"count(*) FILTER (WHERE {e})", f"arg_min(title, hash(coalesce(url, title, '')), {k}) FILTER (WHERE {e})"]
-    row = _run(con, "SELECT " + ", ".join(sel) + " FROM n", "pass 1")[0]
+    row = run(con, "SELECT " + ", ".join(sel) + " FROM n", "pass 1")[0]
     out = {"rows_in": row[0], "rows_pass": row[1], "keys": row[2], "rules": {}}
     for i, name in enumerate(rules):
         samples = [t[:120] for t in (row[4 + 2 * i] or []) if t]
@@ -147,7 +106,7 @@ def _write(con: duckdb.DuckDBPyConnection, drop: str, cols: list[str], dest: Pat
         )
     ) TO '{dest}' (FORMAT parquet, PARTITION_BY (ticker), WRITE_PARTITION_COLUMNS true,
                    COMPRESSION {ST.compression}, ROW_GROUP_SIZE {ST.row_group_size})"""
-    return _run(con, sql, "pass 2")[0][0]
+    return run(con, sql, "pass 2")[0][0]
 
 
 def _check(con: duckdb.DuckDBPyConnection, dest: Path, expected: int, cols: list[str]) -> dict:
@@ -186,11 +145,7 @@ def stage(src: Source, input_files: str | None, output: Path | None, redo: bool)
     rules = _rules()
     drop = " OR ".join(f"({e})" for e in rules.values()) or "false"
 
-    TMP.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(config={"threads": str(ST.threads), "memory_limit": ST.memory_limit,
-                                 "temp_directory": str(TMP), "preserve_insertion_order": "false"})
-    con.execute("SET enable_progress_bar = true")
-    con.execute("SET enable_progress_bar_print = false")  # progress is read by _run, not printed by DuckDB
+    con = connect(preserve_order=False)
     t0 = time.time()
     print(f"[{src.name}] pass 1/2: counting rule violations in {files}")
     _normalize(con, files, rejects=True)

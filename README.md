@@ -1,9 +1,21 @@
 # ESGnews
 
-Automating ESG event labeling from news: an LLM labels a sample, a small encoder is trained on those labels, and humans validate both.
+Automating ESG event labeling from news: an LLM labels a sample, a small encoder is trained on those labels, and open data (ML-ESG, ESG-FTSE) serves as an external reference.
 This repository is built stage by stage; see Project status at the end.
 
 All commands run from the repository root, in WSL, through uv (`uv sync` once to create the environment).
+
+## Layout
+
+```
+configs/             one TOML file per module (data, embed, label), validated by pydantic: an unknown key is an error
+src/esgnews/data/    download, stage, embeddings, sample, split, gold; db.py is the DuckDB setup they share
+src/esgnews/embed/   the embedding service: client, server, model, process management
+src/esgnews/label/   the teacher: prompt and answer schema, batch jobs, labels
+envs/embed-service/  the separate TensorFlow environment of the embedding service
+scripts/             validate_prompt.py, a stand-alone check of the prompt
+data/                everything generated, ignored by git: raw, news, embeddings, samples, gold, labels, run, tmp
+```
 
 ## Data module
 
@@ -14,8 +26,8 @@ uv run esgnews data stage fnspid_news          # clean + deduplicate into data/n
 uv run esgnews data embed                      # embed the distinct bodies into data/embeddings/ (needs the embedding service)
 uv run esgnews data sample [--size N]          # draw the articles to label into data/samples/
 uv run hf auth login                           # once, with an account that accepted the terms of the gated ML-ESG dataset
-uv run esgnews data download mlesg1            # the ML-ESG English test set into data/raw/mlesg1/
-uv run esgnews data gold                       # normalize it into data/gold/mlesg1.parquet
+uv run esgnews data download mlesg1 esgftse    # the ML-ESG English test set (Hugging Face) and the ESG-FTSE corpus (GitHub, 12 MB) into data/raw/
+uv run esgnews data gold [mlesg1|esgftse]      # normalize them into data/gold/<set>.parquet (all whose raw file exists when no set is given)
 uv run esgnews data split                      # after labeling: split the labeled articles into train, validation and test, keeping near-duplicates together
 ```
 
@@ -75,9 +87,9 @@ This guarantees that no two labeled articles of different splits have a similari
 
 ### What `gold` does
 
-Turns the ML-ESG English test set into the gold set that labeling and evaluation read. The file is gated on Hugging Face (`TheFinAI/en-mlesg`, CC BY-NC-ND 4.0, access after a short form that a person fills in). With an account that has accepted the terms, `uv run hf auth login` once (or set `HF_TOKEN`), then `data download mlesg1` fetches its parquet files into `data/raw/mlesg1/`; the command says what is missing when the login or the access is not there. Then `data gold` writes `data/gold/mlesg1.parquet` and `mlesg1.report.json`.
+Turns the ML-ESG English test set and the ESG-FTSE corpus into the gold sets that labeling and evaluation read. The file is gated on Hugging Face (`TheFinAI/en-mlesg`, CC BY-NC-ND 4.0, access after a short form that a person fills in). With an account that has accepted the terms, `uv run hf auth login` once (or set `HF_TOKEN`), then `data download mlesg1` fetches its parquet files into `data/raw/mlesg1/`; the command says what is missing when the login or the access is not there. Then `data gold mlesg1` writes `data/gold/mlesg1.parquet` and `mlesg1.report.json`. The ESG-FTSE corpus (Pavlova et al., FinNLP 2024; 3,913 English news articles about the ten largest FTSE 100 companies, two expert annotators, kappa 0.97 for relevance) is one 12 MB JSON file of the repository `mariavpavlova/ESG-FTSE-Corpus` (GPL-3.0 licence file; the paper is CC BY-NC 4.0; cite the paper): `data download esgftse` fetches it into `data/raw/esgftse/` and `data gold esgftse` writes `data/gold/esgftse.parquet` and `esgftse.report.json`.
 
-- The output has the columns of the sample (`article_id`, `body_id`, `ticker`, `date`, `year`, `title`, `url`, `body`, `part`, `order`) so that labeling reads it like the sample, plus `issue`, the gold key issue. `ticker`, `date` and `title` are empty and `part` is `gold`: the set is paragraphs, and the file joins title and text into one string, which is kept as the body.
+- The output has the columns of the sample (`article_id`, `body_id`, `ticker`, `date`, `year`, `title`, `url`, `body`, `part`, `order`) so that labeling reads it like the sample, plus the gold label: `issue`, the gold key issue, for `mlesg1`, and `relevant`, whether the article is ESG-relevant (it names one of the ten companies and has an ESG topic), for `esgftse`, of which only this binary label is kept, not its E, S or G primary label. `ticker`, `date` and `title` are empty and `part` is `gold`: `mlesg1` is paragraphs, and its file joins title and text into one string, which is kept as the body; `esgftse` has the article text alone, without title, date or company name. A row of `esgftse` whose relevance label disagrees with its primary label follows the primary label (the paper's counts match it) and is counted in the report. The text is kept as the file has it, with the title joined to the text by an underscore, the `_x000D_` line-break escapes and some mis-decoded characters; exact duplicate texts are dropped (19 of the 3,913, so 3,894 articles remain: 1,177 relevant, 2,717 irrelevant).
 - Exact duplicate texts are dropped (the report counts them and those with another label). A label that is not a key issue of `configs/label.toml` stops the run with the unknown names, so a mapping is never guessed. The report lists the issues present and the issues missing from the set.
 - The gold set is never added to `data/samples/`, never split and never trained on. Only the English test set (300 paragraphs, key issue only) is openly available; the impact-type labels of ML-ESG-2 for English are given on request to the organizers and are not part of this set.
 
@@ -95,39 +107,29 @@ uv run esgnews embed status | stop
 
 One process serves `opensearch-project/opensearch-neural-embed-v1` (Keras + TensorFlow with XLA, 2048-d, texts cut at `max_length` = 1024 tokens) on the port in `configs/embed.toml`; other stages call it over HTTP through `esgnews.embed.client`. XLA compiles one program per padded length at startup, which takes a few minutes before the service is ready. Its log is `data/run/embed-<port>.log`. It runs in its own environment (`envs/embed-service`) with the CUDA libraries on `LD_LIBRARY_PATH`; without them TensorFlow would fall back to the CPU.
 
-## LLM service
-
-A local model server that labeling does not use any more (the teacher is Gemini, see Labeling).
-```
-uv run esgnews llm install                     # llama.cpp (CUDA build) and the GGUF model into data/llm/, about 18 GB, multi-connection, resumable, checksums verified
-uv run esgnews embed stop                      # the embedding service holds GPU memory; the LLM service refuses to start next to it
-uv run esgnews llm serve                       # starts the service in the background, returns when the model is loaded
-uv run esgnews llm status | stop
-uv run esgnews llm bench [--n N]               # throughput on articles of the sample: with and without the prompt cache, one request or all slots at once
-```
-
-One process serves `ggml-org/Inkling-2-Mini-GGUF` (IQ4_NL, 17.6 GB: a looped mixture-of-experts model, 4-bit experts in layers 0-19, everything else 8-bit) through llama.cpp's `llama-server`, an OpenAI-compatible HTTP API, on the port in `configs/llm.toml`; other stages call it through `esgnews.llm.client` (`chat`, `chat_raw`). The file is larger than the 12 GB of GPU memory, so the expert weights of layers 0-5 and 18-23 stay in system memory and everything else, with the key/value cache, is on the GPU. The looped layers 6-17 keep their experts on the GPU because of a known llama.cpp bug (issue 32710); to free GPU memory lower `context`, `parallel` or `ubatch` in `[server]`. The embedding and the LLM service do not run at the same time: both need the GPU. The service is not built on Keras or XLA: the model is far larger than GPU and system memory allow there, and llama.cpp runs its own CUDA kernels. Its log is `data/run/llm-<port>.log`.
-
 ## Labeling
 
 ```
 uv run esgnews label batch submit --n 20000 --dry-run  # estimated tokens and cost of each chunk; uploads and submits nothing
-uv run esgnews label batch submit --n 20000            # one batch job per chunk of 1,000 articles, for the first 20,000 articles of the sample order
+uv run esgnews label batch submit --n 20000            # one batch job per chunk of `[batch] chunk` articles, for the first 20,000 articles of the sample order; a later --n 40000 submits only the chunks that have no job yet
 uv run esgnews label batch submit --n 20000 --redo     # replace a run made with another prompt, schema or settings: cancels its unfinished jobs, deletes its files and labels
-uv run esgnews label batch submit --source mlesg1 --name gemini-4-hydrogen-mlesg1  # the whole gold set, one job; the last chunk of a source may be smaller
+uv run esgnews label batch submit --source mlesg1      # a whole gold set (also esgftse); the last chunk of a source may be smaller
 uv run esgnews label batch status                      # state of the jobs
+uv run esgnews label batch cancel                      # cancel the unfinished jobs of a run (its files and labels stay)
 uv run esgnews label batch fetch                       # append the results of the finished jobs to data/labels/<name>.jsonl
 uv run esgnews label status                            # labels per run and category
 python3 scripts/validate_prompt.py [CASES]               # try the prompt live on a few made-up articles, streamed; one file, standard library only, settings and prompt copied into it
 ```
 
-The teacher is Gemini on Vertex AI, used through batch inference: half the price of live calls and no rate limit, with the results back within hours. The first N articles in the order of the sample's `order` column (both parts side by side, so any N keeps the design) are cut into chunks of `[batch] chunk` articles, and each chunk is one batch job: its requests go to a JSON Lines file in the Cloud Storage bucket of `configs/label.toml`, and the job writes its results next to it. A chunk that has a job is not submitted again (the jobs of a run are listed in `data/labels/<name>.batches.json`), because creating a job twice makes two jobs and pays for both. `fetch` turns the results into one line per article of `data/labels/<name>.jsonl`: the answer, the raw text, the token counts and any error. Billing goes to the Google Cloud project in `configs/label.toml`; sign in once with `gcloud auth application-default login`. The article text is sent whole unless `chars` is set. The article is sent without its ticker or any company label, and the answer is two labels for the article's main event, following the MSCI ESG key issue framework of the ML-ESG shared tasks (the evaluation set): the `issue`, one of the 35 key issues of the environmental, social and governance pillars, or `none` when the article reports no ESG event, and the `impact_type`, `opportunity`, `risk` or `cannot_distinguish` from the ESG point of view (`none` with no event). Finding the companies an article is about is a separate task. `scripts/validate_prompt.py` is a stand-alone check of the prompt: it holds a copy of the instruction, the schema and the settings, so a change to the prompt can be tried there before it is copied into `configs/label.toml` (and the copy refreshed after the config changes). The label schema, the instruction and the settings are all in `configs/label.toml`; the schema there is provisional. After the prompt, schema or settings change, `submit` and `fetch` refuse to continue a run made before the change (the registry keeps a fingerprint of the request), so old and new labels never mix; `submit --redo` replaces the run.
+The teacher is Gemini on Vertex AI, used through batch inference: half the price of live calls and no rate limit, with the results back within hours. The first N articles in the order of the sample's `order` column (both parts side by side, so any N keeps the design) are cut into chunks of `[batch] chunk` articles, and each chunk is one batch job: its requests go to a JSON Lines file in the Cloud Storage bucket of `configs/label.toml`, and the job writes its results next to it. A chunk that has a job is not submitted again (the jobs of a run are listed in `data/labels/<name>.batches.json`), because creating a job twice makes two jobs and pays for both. `fetch` turns the results into one line per article of `data/labels/<name>.jsonl`: the answer, the raw text, the token counts and any error; it reads only the latest output folder of a job, so the output of an earlier job at the same path is never taken for it. Billing goes to the Google Cloud project in `configs/label.toml`; sign in once with `gcloud auth application-default login`. The article text is sent whole unless `chars` is set. The article is sent without its ticker or any company label, and the answer is three labels, following the MSCI ESG key issue framework of the ML-ESG shared tasks (the evaluation set): `issues`, the key issues the article is about, one to `max_issues` (3) of the 35 key issues of the environmental, social and governance pillars, the most relevant first (events often touch several issues, and the ML-ESG gold set has one per paragraph, so a match with any listed issue is read next to the match of the first), or `["none"]` alone when the article has nothing to do with ESG; the `scope`, whom the article is about (`company`, `industry`, or `general` for a government, a regulator or the whole market, so that an appointment, a regulation or a comment is an ESG matter without being a company's event); and the `impact_type` for that party, `opportunity`, `risk` or `cannot_distinguish` (no clear direction) from the ESG point of view. `scope` and `impact_type` are `none` exactly when `issues` is `["none"]`. Finding the companies an article is about is a separate task. `scripts/validate_prompt.py` is a stand-alone check of the prompt: it holds a copy of the instruction, the schema and the settings, so a change to the prompt can be tried there before it is copied into `configs/label.toml` (and the copy refreshed after the config changes). The label schema, the instruction and the settings are all in `configs/label.toml`; the schema there is provisional. After the prompt, schema or settings change, `submit` and `fetch` refuse to continue a run made before the change (the registry keeps a fingerprint of the request), so old and new labels never mix; `submit --redo` replaces the run.
 
-`--source` picks what is labeled: `sample` (default) or a gold set of `data/gold/` (`mlesg1`). The run name defaults to the model name, and to the model name followed by `-<source>` for a gold set, so the labels of the gold set never mix with those of the sample; `status` and `fetch` take the same `--source` (or `--name`) to find the run. Without `--n` the whole source is labeled, and then its last chunk may be smaller than `[batch] chunk`. `chunk` is one setting for every source: with the test value of 20 the 300 paragraphs of `mlesg1` become 15 jobs, so set it to 300 or more before labeling a gold set in one job (and back to 1,000 for the sample; a changed chunk makes a run a different one, so `submit` needs `--redo` for a run made with the old value). A gold paragraph is sent as its text alone: the instruction says the article has a date and a title, which the gold set lacks, and the teacher and the student have to see the gold set in the same form.
+`--source` picks what is labeled: `sample` (default) or a gold set of `data/gold/` (`mlesg1`, `esgftse`). The run name defaults to the model name, and to the model name followed by `-<source>` for a gold set, so the labels of the gold set never mix with those of the sample; `status` and `fetch` take the same `--source` (or `--name`) to find the run. Without `--n` the whole source is labeled, and then its last chunk may be smaller than `[batch] chunk`. `chunk` is one setting for every source; a changed chunk makes a run a different one, so `submit` needs `--redo` for a run made with the old value. A gold paragraph or article is sent as its text alone, without date and title, as the instruction allows, and the teacher and the student have to see a gold set in the same form.
+
+A labeled gold set is read against its gold label. `mlesg1` is read against `issue`: the first issue the teacher lists, and whether any listed issue matches. `esgftse` is read against `relevant`, and the teacher says relevant when `issues` is not `["none"]` and `scope` is `company` (the strict reading: ESG-FTSE counts an article only when it names a company and has an ESG topic), or, in the wider reading, whenever `issues` is not `["none"]`. ESG-FTSE is 30% relevant because its ten companies were chosen for their ESG news, against 3% to 5% in the labeled sample, so the recall found on it can be compared with the sample's, its precision cannot. The scoring is not implemented in the repository yet.
 
 ## Evaluation
 
-Three layers, each comparing predictions with a reference in the same file format (`article_id`, `issue`, `impact_type`): the student against the teacher on the test split, the teacher against ML-ESG, and the student against ML-ESG. The design is a separate document, not part of the repository; nothing of it is implemented yet.
+Three layers, each comparing predictions with a reference in the same file format (`article_id`, `issues`, `scope`, `impact_type`): the student against the teacher on the test split, the teacher against ML-ESG, and the student against ML-ESG. The design is a separate document, not part of the repository; nothing of it is implemented yet.
 
 ## Project status
 
@@ -137,16 +139,16 @@ Three layers, each comparing predictions with a reference in the same file forma
 | Embedding service | Done. Matches the model card's similarities within 0.0017; about 38 texts/s at 1024 tokens. |
 | Embeddings of the bodies | Done. 1,174,124 distinct bodies in 144 shards, about 4.3 GB. |
 | Sampling | Done (`data sample`): 199,981 articles, 99,981 random and 100,000 by embedding cluster; labeling stops wherever the budget ends. |
-| Group split and leakage audit | Rewritten to run after labeling (`data split`, stratified by key issue); not run yet, it needs labels. The split made earlier, before labeling, is obsolete. |
-| LLM service | Not used by labeling any more. It ran Inkling 2 Mini on the 12 GB GPU. The service log shows about 280 to 380 tokens/s reading a prompt and about 18 tokens/s writing an answer, with 2 slots; the full `llm bench` result is not recorded here yet. |
-| Labeling | The module exists (`label batch submit|status|fetch`, `label status`; Gemini batch jobs on Vertex AI) and has not labeled the sample yet. The prompt was tried live on 8 invented articles (`scripts/validate_prompt.py`): 7/8 matched with Gemini 4 Hydrogen and 8/8 with Gemini 3.8 Flash, too few and too easy to choose a teacher. `fetch` has not been run on real batch results, so the format of the label file may still change; the label schema in `configs/label.toml` is provisional, and the choice of teacher is open. |
-| Training, inference | Not started. |
+| Group split and leakage audit | Rewritten to run after labeling (`data split`, stratified by the first key issue); not run yet. The 20,000 labels exist, and the split is made once, when the labeling is final. The split made earlier, before labeling, is obsolete. |
+| Labeling | Done as a module (`label batch` submit, status, cancel, fetch; `label status`; Gemini batch jobs on Vertex AI). The teacher is Gemini 3.8 Flash. The first 20,000 articles of the sample were labeled on 2026-12-06: 19,997 answers, none failed, about $22 at the batch price. 846 of them (4.2%) report an ESG matter: 3.2% in the random part, 5.3% in the coverage part; by scope 679 company, 145 industry, 22 general. The label schema in `configs/label.toml` (issues, scope, impact type) is still provisional. |
+| Training, inference | Not started. Planned: the student learns only whether an article reports an ESG matter (`none` or not), and the teacher labels in detail (issues, scope, impact type) the articles the student lets through; the student's recall is checked on the ESG-FTSE gold set. |
 | Evaluation | Designed, not implemented. |
-| ML-ESG gold set | `data download mlesg1` and `data gold` are written; `data gold` is tested on synthetic data, the real download has not been run (gated on Hugging Face; English test set only, key issue labels only, CC BY-NC-ND 4.0). English impact-type labels (ML-ESG-2) are available on request to the organizers only. |
+| ESG-FTSE gold set | `data download esgftse` and `data gold esgftse` are written and run; binary relevance only (3,894 articles after the duplicates). Its labeling with the teacher was submitted on 2026-12-06 (about $3 at the batch price); the scoring is not written. |
+| ML-ESG gold set | Done: `data download mlesg1` and `data gold mlesg1` (gated on Hugging Face; English test set only, 300 paragraphs, 33 of the 35 key issues, key issue labels only, CC BY-NC-ND 4.0). English impact-type labels (ML-ESG-2) are available on request to the organizers only. |
 
 Decisions that shape the later stages:
 
 - Duplicates are removed only when exact (within a ticker, in `stage`). The same story under several tickers stays as one row per ticker, so the split has to work on `body_id`, not on article rows.
-- Which companies an article is about is a task of its own (a student model for company extraction); the teacher labels the article, not its companies, with an MSCI key issue and an impact type, the labels of ML-ESG, so that the open ML-ESG data can serve as the gold standard.
+- Which companies an article is about is a task of its own (a student model for company extraction); the teacher labels the article, not its companies, with MSCI key issues, a scope (company, industry or general) and an impact type, so that the open ML-ESG data can serve as an external reference.
 - Training samples are chosen without heuristic company-name or keyword signals: the random part is stratified by year (2023 holds 38% of the rows), the coverage part is spread over embedding clusters, and both have a cap per ticker; recurring templates are not capped, only almost identical texts are. The labeling order follows the `order` column of the sample.
-- The teacher is a Gemini model through Vertex AI batch inference (`label`); Gemini 4 Hydrogen and Gemini 3.8 Flash are the candidates, and the choice is open. Every candidate has to be compared on the ML-ESG gold standard and on a human-labeled set of the sample before it labels the training data. The local Inkling 2 Mini service (`llm`) is no longer used by `label`.
+- The teacher is Gemini 3.8 Flash through Vertex AI batch inference (`label`). Gemini 4 Hydrogen was tried first and dropped: its batch job of 100 articles left 5 requests without an answer. The teacher is checked on the gold sets (`label batch submit --source mlesg1` or `esgftse`).

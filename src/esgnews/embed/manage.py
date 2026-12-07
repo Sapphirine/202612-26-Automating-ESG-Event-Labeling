@@ -38,7 +38,7 @@ def _launch_env() -> tuple[list[str], dict]:
         site = subprocess.run([*uv, "python", "-c", "import site; print(site.getsitepackages()[0])"],
                               check=True, capture_output=True, text=True).stdout.strip()
     except subprocess.CalledProcessError:
-        raise SystemExit("the embed environment is missing; create it with: uv sync --project envs/embed-service")
+        raise SystemExit("the embed environment is missing; create it with: uv sync --project envs/embed-service") from None
     libs = [str(p) for p in sorted(Path(site).glob("nvidia/*/lib"))]
     old = os.environ.get("LD_LIBRARY_PATH")
     env = {**os.environ, "LD_LIBRARY_PATH": ":".join([*libs, WSL_LIBS, *([old] if old else [])])}

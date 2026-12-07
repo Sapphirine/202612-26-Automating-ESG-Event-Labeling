@@ -8,6 +8,8 @@ from ..settings import Section, load
 
 class Task(Section):
     issues: dict[str, list[str]]  # key issues by pillar
+    max_issues: int = Field(ge=1)  # most key issues in one answer
+    scopes: list[str]  # values of "scope"
     impact_types: list[str]  # values of "impact_type"
     instruction: str  # the system message
 
@@ -19,11 +21,11 @@ class Task(Section):
             raise ValueError("issues must be a non-empty list of distinct names")
         return v
 
-    @field_validator("impact_types")
+    @field_validator("impact_types", "scopes")
     @classmethod
-    def _distinct_types(cls, v: list[str]) -> list[str]:
+    def _distinct_values(cls, v: list[str]) -> list[str]:
         if not v or len(set(v)) != len(v):
-            raise ValueError("impact_types must be a non-empty list of distinct names")
+            raise ValueError("impact_types and scopes must be non-empty lists of distinct names")
         return v
 
 

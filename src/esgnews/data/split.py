@@ -3,7 +3,7 @@
   data/samples/split.parquet       article_id, body_id, group, group_size, split, part
   data/samples/split.report.json   sizes per split, part and year, the articles per issue and split, group sizes, the audit
 
-It runs after labeling, on the articles labeled successfully in data/labels/<name>.jsonl, and takes the key issue the teacher gave each of them as
+It runs after labeling, on the articles labeled successfully in data/labels/<name>.jsonl, and takes the first (most relevant) key issue the teacher gave each of them as
 its stratum ("none", no ESG event, is a stratum of its own). Articles whose embeddings have cosine similarity of at least group_cos are joined into
 one group (union-find, so the relation is transitive), and a group goes to one split as a whole; a group of more than max_group articles is training
 data. The groups are placed one at a time, those with the rarest issues first, each into the split whose share of the issues in the group is furthest
@@ -24,7 +24,8 @@ import pyarrow.parquet as pq
 
 from ..paths import LABELS, SAMPLES
 from .config import CFG
-from .sample import SAMPLE, _load_embeddings, _normalize
+from .embeddings import load_embeddings, normalize
+from .sample import SAMPLE
 
 SP = CFG.split
 SPLIT = SAMPLES / "split.parquet"
@@ -75,10 +76,8 @@ def _assign(group: np.ndarray, issue: np.ndarray, rng: np.random.Generator) -> n
 
 
 def _labeled(path) -> dict[str, str]:
-    """The key issue of every article with a successful label in the file, the latest label if there are several."""
-    if "issue" not in {c[0] for c in duckdb.sql(f"DESCRIBE SELECT * FROM read_json_auto('{path}')").fetchall()}:
-        raise SystemExit(f"{path.name} was made with an older answer format and has no key issues; label again: uv run esgnews label batch submit --n N --redo")
-    rows = duckdb.sql(f"""SELECT article_id, issue FROM (SELECT *, row_number() OVER (PARTITION BY article_id ORDER BY ts DESC) AS rn FROM read_json_auto('{path}'))
+    """The first (most relevant) key issue of every article with a successful label in the file, the latest label if there are several."""
+    rows = duckdb.sql(f"""SELECT article_id, issues[1] FROM (SELECT *, row_number() OVER (PARTITION BY article_id ORDER BY ts DESC) AS rn FROM read_json_auto('{path}'))
                           WHERE rn = 1 AND error IS NULL""").fetchall()
     return dict(rows)
 
@@ -117,8 +116,8 @@ def split(name: str | None, redo: bool) -> None:
     part, year = t["part"].to_numpy(zero_copy_only=False), t["year"].to_numpy()
     issue = np.array([issue_of[a] for a in article_id])
     print(f"[split] {len(body_id)} labeled articles of {labels.name}, {len(np.unique(issue))} issues; loading embeddings")
-    ids, emb = _load_embeddings()
-    x = _normalize(emb[np.searchsorted(ids, body_id)])
+    ids, emb = load_embeddings()
+    x = normalize(emb[np.searchsorted(ids, body_id)])
     del emb
 
     thr = SP.group_cos

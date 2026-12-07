@@ -2,13 +2,17 @@
 # The label schema below is provisional: change it here and run `label batch submit --redo` to replace the labels made under the old one.
 
 [task]
-impact_types = ["opportunity", "risk", "cannot_distinguish"]  # values of "impact_type"; "none" is added for an article with no ESG event
-instruction = """You classify financial news articles by the ESG event they report, using the MSCI ESG key issue framework. You get the article's date, title and full text, and you answer with one JSON object and nothing else.
+max_issues = 3  # most key issues in one answer
+scopes = ["company", "industry", "general"]  # values of "scope"; "none" is added for an article with nothing to do with ESG
+impact_types = ["opportunity", "risk", "cannot_distinguish"]  # values of "impact_type"; "none" is added for an article with nothing to do with ESG
+instruction = """You classify financial news articles by the ESG matter they report, using the MSCI ESG key issue framework. You get the article's date, title and full text (a paragraph of an article may come without date and title), and you answer with one JSON object and nothing else. Decide in this order:
 
-"issue": the key issue that the main event of the article is about, written exactly as in the list below; "none" when the article reports no ESG event.
-"impact_type": from the ESG point of view, what the main event means for the company it is about: "opportunity" (good for the company's ESG standing, or an ESG-related business opportunity), "risk" (bad for it, or an ESG-related exposure), "cannot_distinguish" (the event is ESG-related but you cannot tell whether it is good or bad); "none" when "issue" is "none"."""
+1. Is the article directly about an environmental, social or governance matter? Ordinary market, earnings or deal news is not, and neither is a matter whose ESG side you could only infer from a loosely related topic, such as a share price move. If it is not, "issues" is ["none"], "scope" is "none" and "impact_type" is "none"; and only then are they "none".
+2. Whom is the matter about? "scope": "company" (one or more named companies), "industry" (a whole industry or sector, or a group of companies as such), "general" (a government, a regulator, the whole market, or no particular party).
+3. Which key issues does it concern? "issues": each written exactly as in the list below, the most relevant first, at most {max_issues}, and none that the article only mentions in passing. Choose by what the matter would be assessed on in the MSCI key issue framework, not by the general topic of the article or by the kind of company involved. The matter need not be a company's own performance: an appointment, a regulation, a funding programme or a comment on ESG also gets the issue it is closest to.
+4. What does it mean for the party named in "scope"? "impact_type": "opportunity" (good for its ESG standing, or an ESG-related business opportunity), "risk" (bad for it, or an ESG-related exposure), "cannot_distinguish" (the matter is ESG-related but you cannot tell whether it is good or bad, or it has no clear direction, such as an appointment or a neutral announcement)."""
 
-# The 35 MSCI ESG key issues (the framework of the ML-ESG shared tasks), by pillar; the values of "issue", with "none" added.
+# The 35 MSCI ESG key issues (the framework of the ML-ESG shared tasks), by pillar; the values of "issues", with "none" added.
 [task.issues]
 environmental = ["Carbon Emissions", "Product Carbon Footprint", "Financing Environmental Impact", "Climate Change Vulnerability", "Water Stress", "Biodiversity & Land Use", "Raw Material Sourcing", "Toxic Emissions & Waste", "Packaging Material & Waste", "Electronic Waste", "Opportunities in Clean Tech", "Opportunities in Green Building", "Opportunities in Renewable Energy"]
 social = ["Labor Management", "Health & Safety", "Human Capital Development", "Supply Chain Labor Standards", "Product Safety & Quality", "Chemical Safety", "Consumer Financial Protection", "Privacy & Data Security", "Responsible Investment", "Health & Demographic Risk", "Controversial Sourcing", "Community Relations", "Access to Communications", "Access to Finance", "Access to Health Care", "Opportunities in Nutrition & Health"]
@@ -22,13 +26,13 @@ temperature = 0.0
 [gemini]
 project = "project-c1446e12-ffa7-4afc-ab1"  # Google Cloud project billed for the calls; sign in once with: gcloud auth application-default login
 location = "global"
-model = "gemini-4-hydrogen"
-thinking = "low"          # thinking level (Flash-Lite models: minimal, low, medium, high; Gemini 4: low, medium, high, xhigh); thinking tokens are billed as output
-price_in = 1.50           # USD per million input tokens, for the cost estimate
-price_out = 7.50          # USD per million output tokens, thinking included
+model = "gemini-3.8-flash"
+thinking = "medium"          # thinking level (Flash-Lite models: minimal, low, medium, high; Gemini 4: low, medium, high, xhigh); thinking tokens are billed as output
+price_in = 0.75           # USD per million input tokens, for the cost estimate
+price_out = 3.75          # USD per million output tokens, thinking included
 
 [batch]
 bucket = "esgnews"        # Cloud Storage bucket for the request and result files of batch jobs; region us-central1, soft delete off
 prefix = "label"          # folder in the bucket
-chunk = 20              # articles per batch job; a job with fewer than 1,000 requests is mostly fixed overhead (a small value such as 20 is for a test run; a changed chunk makes the run a different one, so submit needs --redo)
+chunk = 20000             # articles per batch job; a job with fewer than 1,000 requests is mostly fixed overhead (a small value such as 20 is for a test run; a changed chunk makes the run a different one, so submit needs --redo)
 discount = 0.5            # share of the price that batch inference costs, for the cost estimate

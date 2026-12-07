@@ -144,4 +144,4 @@ def download(src: Source, conns: int) -> None:
         fetch(src.url, src.path, src.size, conns)
         verify(src.path, src.sha256)
     except (OSError, http.client.HTTPException) as e:
-        raise SystemExit(f"[{src.name}] failed: {e} (re-run the same command to resume)")
+        raise SystemExit(f"[{src.name}] failed: {e} (re-run the same command to resume)") from None

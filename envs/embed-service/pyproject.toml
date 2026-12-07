@@ -1,6 +1,6 @@
 # Embedding service environment: Keras 3 + TensorFlow backend. A separate uv environment so the main project stays light
 # and tensorflow[and-cuda]'s CUDA 12 libraries do not clash with anything else.
-# Create: uv sync --project envs/embed-service      Use: uv run esgnews embed serve|status|check|stop (from the main environment; the service runs inside this one)
+# Create: uv sync --project envs/embed-service      Use: uv run esgnews embed serve|status|stop (from the main environment; the service runs inside this one)
 [project]
 name = "esgnews-embed"
 version = "0"

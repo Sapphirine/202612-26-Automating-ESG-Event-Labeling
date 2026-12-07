@@ -24,32 +24,14 @@ import time
 import duckdb
 import numpy as np
 import pyarrow as pa
-import pyarrow.parquet as pq
 
-from ..paths import EMBEDDINGS, NEWS, SAMPLES, TMP
+from ..paths import NEWS, SAMPLES
 from .config import CFG
-from .embeddings import META
-from .stage import _run
+from .db import connect, run
+from .embeddings import META, load_embeddings, normalize
 
 SM, ST = CFG.sample, CFG.stage
 SAMPLE = SAMPLES / "sample.parquet"
-
-
-def _load_embeddings() -> tuple[np.ndarray, np.ndarray]:
-    """All embeddings as one float16 matrix, and the matching sorted body_ids."""
-    files = sorted(EMBEDDINGS.glob("emb-*.parquet"))
-    n = sum(pq.ParquetFile(f).metadata.num_rows for f in files)
-    dim = int(json.loads(META.read_text())["dim"])
-    ids, emb, at = np.empty(n, dtype="U16"), np.empty((n, dim), dtype=np.float16), 0
-    for f in files:
-        t = pq.read_table(f)
-        m = t.num_rows
-        ids[at:at + m] = t["body_id"].to_numpy(zero_copy_only=False)
-        emb[at:at + m] = t["emb"].combine_chunks().values.to_numpy().reshape(m, dim)
-        at += m
-    if not np.all(ids[1:] > ids[:-1]):
-        raise SystemExit("data/embeddings is not sorted by body_id; rebuild it with: uv run esgnews data embed --redo")
-    return ids, emb
 
 
 def _pool(con: duckdb.DuckDBPyConnection, seed: int) -> pa.Table:
@@ -80,11 +62,6 @@ def _year_quotas(avail: dict, total: int, exponent: float) -> dict:
     return {**quota, **{y: 0 for y in free}}
 
 
-def _normalize(rows: np.ndarray) -> np.ndarray:
-    x = rows.astype(np.float32)
-    return x / np.linalg.norm(x, axis=1, keepdims=True)
-
-
 def _kmeans(x: np.ndarray, k: int, iters: int, rng: np.random.Generator) -> np.ndarray:
     c = x[rng.choice(len(x), k, replace=False)].copy()
     for _ in range(iters):
@@ -99,7 +76,7 @@ def _kmeans(x: np.ndarray, k: int, iters: int, rng: np.random.Generator) -> np.n
 def _assign(emb: np.ndarray, rows: np.ndarray, centers: np.ndarray, step: int = 16384) -> np.ndarray:
     out = np.empty(len(rows), dtype=np.int32)
     for s in range(0, len(rows), step):
-        out[s:s + step] = (_normalize(emb[rows[s:s + step]]) @ centers.T).argmax(1)
+        out[s:s + step] = (normalize(emb[rows[s:s + step]]) @ centers.T).argmax(1)
     return out
 
 
@@ -128,7 +105,7 @@ class _Drawer:
                 cand.append(i)
             if not cand:
                 continue
-            x = _normalize(self.emb[emb_row[cand]])
+            x = normalize(self.emb[emb_row[cand]])
             near = (x @ self.ref[:self.n].T).max(1) >= self.dup if self.n else np.zeros(len(cand), dtype=bool)
             within = x @ x.T
             taken: list = []
@@ -147,7 +124,7 @@ class _Drawer:
 
 
 def sample(size: int | None, random_share: float | None, redo: bool) -> None:
-    if not NEWS.exists() or not (EMBEDDINGS / "meta.json").exists():
+    if not NEWS.exists() or not META.exists():
         raise SystemExit("data/news or data/embeddings not found; run: uv run esgnews data stage fnspid_news, then: uv run esgnews data embed")
     SAMPLES.mkdir(parents=True, exist_ok=True)
     if SAMPLE.exists() and not redo:
@@ -162,13 +139,10 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
 
     print(f"[sample] {size} articles ({n_random} random, {size - n_random} coverage), at most {tcap} per ticker, similarity limit {SM.dup_cos}")
     print("[sample] loading embeddings")
-    ids, emb = _load_embeddings()
+    ids, emb = load_embeddings()
 
     print("[sample] collecting the candidate bodies")
-    TMP.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(config={"threads": str(ST.threads), "memory_limit": ST.memory_limit, "temp_directory": str(TMP)})
-    con.execute("SET enable_progress_bar = true")
-    con.execute("SET enable_progress_bar_print = false")
+    con = connect()
     pool = _pool(con, seed)
     body_id = pool["body_id"].to_numpy(zero_copy_only=False).astype("U16")
     article_id = pool["article_id"].to_numpy(zero_copy_only=False)
@@ -189,7 +163,7 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
 
     k = SM.clusters
     fit = rng.choice(n, min(SM.cluster_fit_rows, n), replace=False)
-    centers = _kmeans(_normalize(emb[emb_row[fit]]), k, SM.cluster_iters, rng)
+    centers = _kmeans(normalize(emb[emb_row[fit]]), k, SM.cluster_iters, rng)
     cluster = _assign(emb, emb_row, centers)
     print(f"[sample] {k} clusters fitted and assigned  {int(time.time() - t0)}s")
 
@@ -216,7 +190,7 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
                    schema=pa.schema([("article_id", pa.string()), ("part", pa.string()), ("cluster", pa.int32()), ("order", pa.int32())]))
     con.register("sel", sel)
     tmp = SAMPLE.with_name(SAMPLE.name + ".tmp")
-    _run(con, f"""COPY (SELECT n.article_id, substr(md5(n.body), 1, 16) AS body_id, n.ticker, n.date, year(n.date) AS year, n.title, n.url, n.body,
+    run(con, f"""COPY (SELECT n.article_id, substr(md5(n.body), 1, 16) AS body_id, n.ticker, n.date, year(n.date) AS year, n.title, n.url, n.body,
                   s.part, s.cluster, s."order"
                   FROM read_parquet('{NEWS}/*/*.parquet', hive_partitioning = true) n JOIN sel s USING (article_id) ORDER BY n.article_id)
                   TO '{tmp}' (FORMAT parquet, COMPRESSION {ST.compression})""", "sample rows")

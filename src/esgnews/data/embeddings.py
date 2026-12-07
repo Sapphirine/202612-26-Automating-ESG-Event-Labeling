@@ -13,14 +13,14 @@ import shutil
 import sys
 import time
 
-import duckdb
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..embed import client
-from ..paths import EMBEDDINGS, NEWS, TMP
+from ..paths import EMBEDDINGS, NEWS
 from .config import CFG
-from .stage import _run
+from .db import connect, run
 
 BODIES = EMBEDDINGS / "bodies.parquet"
 META = EMBEDDINGS / "meta.json"
@@ -38,12 +38,9 @@ def _progress(label: str, done: int, total: int, t0: float, final: bool = False)
 def _bodies() -> None:
     """Write the distinct bodies, sorted by body_id, in row groups of embeddings.shard_rows."""
     ST = CFG.stage
-    TMP.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(config={"threads": str(ST.threads), "memory_limit": ST.memory_limit, "temp_directory": str(TMP)})
-    con.execute("SET enable_progress_bar = true")
-    con.execute("SET enable_progress_bar_print = false")
+    con = connect()
     tmp = BODIES.with_name(BODIES.name + ".tmp")
-    _run(con, f"""COPY (SELECT substr(md5(body), 1, 16) AS body_id, any_value(body) AS body
+    run(con, f"""COPY (SELECT substr(md5(body), 1, 16) AS body_id, any_value(body) AS body
                   FROM read_parquet('{NEWS}/*/*.parquet') GROUP BY 1 ORDER BY 1)
                   TO '{tmp}' (FORMAT parquet, COMPRESSION {ST.compression}, ROW_GROUP_SIZE {CFG.embeddings.shard_rows})""",
          "distinct bodies")
@@ -82,3 +79,26 @@ def embed(redo: bool) -> None:
         tmp.replace(EMBEDDINGS / f"emb-{k:05d}.parquet")
         _progress("shards", n + 1, len(todo), t0, final=n + 1 == len(todo))
     print(f"[embeddings] {n_shards} shards in {EMBEDDINGS}")
+
+
+def load_embeddings() -> tuple[np.ndarray, np.ndarray]:
+    """All embeddings as one float16 matrix, and the matching sorted body_ids."""
+    files = sorted(EMBEDDINGS.glob("emb-*.parquet"))
+    n = sum(pq.ParquetFile(f).metadata.num_rows for f in files)
+    dim = int(json.loads(META.read_text())["dim"])
+    ids, emb, at = np.empty(n, dtype="U16"), np.empty((n, dim), dtype=np.float16), 0
+    for f in files:
+        t = pq.read_table(f)
+        m = t.num_rows
+        ids[at:at + m] = t["body_id"].to_numpy(zero_copy_only=False)
+        emb[at:at + m] = t["emb"].combine_chunks().values.to_numpy().reshape(m, dim)
+        at += m
+    if not np.all(ids[1:] > ids[:-1]):
+        raise SystemExit("data/embeddings is not sorted by body_id; rebuild it with: uv run esgnews data embed --redo")
+    return ids, emb
+
+
+def normalize(rows: np.ndarray) -> np.ndarray:
+    """A float32 copy of the rows, each scaled to unit length."""
+    x = rows.astype(np.float32)
+    return x / np.linalg.norm(x, axis=1, keepdims=True)
