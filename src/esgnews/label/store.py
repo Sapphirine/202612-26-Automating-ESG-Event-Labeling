@@ -41,6 +41,10 @@ def status(name: str | None) -> None:
         last = f"WITH last AS (SELECT * FROM read_json_auto('{f}') QUALIFY row_number() OVER (PARTITION BY article_id ORDER BY ts DESC) = 1)"
         r = duckdb.sql(f"{last} SELECT count(*), count(*) FILTER (error IS NULL), sum(prompt_tokens), sum(completion_tokens) FROM last").fetchall()[0]
         print(f"{f.name}: {r[0]} articles, {r[1]} labeled, {r[0] - r[1]} failed, {r[2] or 0:,} input and {r[3] or 0:,} output tokens")
+        if f.name.startswith("gate-"):
+            yes, no = duckdb.sql(f"{last} SELECT count(*) FILTER (esg), count(*) FILTER (NOT esg) FROM last WHERE error IS NULL").fetchall()[0]
+            print(f"  gate: {yes} articles with ESG information, {no} without")
+            continue
         rows = duckdb.sql(f"{last} SELECT issues[1], impact_type, count(*), count(*) FILTER (len(issues) > 1) FROM last WHERE error IS NULL GROUP BY 1, 2").fetchall()
         with_event = sum(n for issue, _, n, _ in rows if issue != NONE)
         print(f"  {with_event} articles with an ESG event ({sum(m for _, _, _, m in rows)} with more than one issue), {sum(n for issue, _, n, _ in rows if issue == NONE)} without")

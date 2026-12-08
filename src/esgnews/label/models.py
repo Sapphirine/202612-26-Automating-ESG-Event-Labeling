@@ -23,6 +23,7 @@ class Record(BaseModel):
     issues: list[str] = Field(default_factory=list)  # MSCI key issues of the article, the most relevant first; ["none"] with no event
     scope: str | None = None  # whom the article is about: company, industry or general; "none" with no ESG matter
     impact_type: str | None = None  # opportunity, risk or cannot_distinguish; "none" with no event
+    esg: bool | None = None  # the answer of the gate question (whether the article carries ESG information); empty in a detailed label
     error: str | None = None
     raw: str = ""
     prompt_tokens: int = 0

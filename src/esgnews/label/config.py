@@ -29,6 +29,10 @@ class Task(Section):
         return v
 
 
+class Gate(Section):
+    instruction: str  # the system message of the yes/no question
+
+
 class Run(Section):
     chars: int = Field(ge=0)  # characters of the article text sent; 0 sends it whole
     max_tokens: int = Field(gt=0)
@@ -53,10 +57,11 @@ class Batch(Section):
 
 class Config(Section):
     task: Task
+    gate: Gate
     run: Run
     gemini: Gemini
     batch: Batch
 
 
 CFG = load("label", Config)
-TASK, RUN, GEMINI, BATCH = CFG.task, CFG.run, CFG.gemini, CFG.batch
+TASK, GATE, RUN, GEMINI, BATCH = CFG.task, CFG.gate, CFG.run, CFG.gemini, CFG.batch

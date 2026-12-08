@@ -25,8 +25,8 @@ def _add_data(sub: argparse._SubParsersAction) -> None:
     s = d.add_parser("gold", help="normalize a raw gold set of data/raw/ (the ML-ESG English test set or the ESG-FTSE corpus) into data/gold/<set>.parquet, the gold set that labeling and evaluation read")
     s.add_argument("name", nargs="?", choices=GOLD_SETS, help="gold set (default: every one whose raw file exists)")
     s.add_argument("--redo", action="store_true", help="make the gold set again over an existing one")
-    s = d.add_parser("split", help="after labeling: split the labeled articles into train, validation and test in data/samples/ (near-duplicates stay together, every key issue in all three)")
-    s.add_argument("--name", help="label run to split (default: the model name of configs/label.toml)")
+    s = d.add_parser("split", help="after labeling: split the articles with a gate label into train, validation and test in data/samples/ (near-duplicates stay together, both gate answers in all three)")
+    s.add_argument("--name", help="gate run to split (default: gate-<model name of configs/label.toml>)")
     s.add_argument("--redo", action="store_true", help="make the split again over an existing one")
 
 
@@ -47,17 +47,21 @@ def _add_label(sub: argparse._SubParsersAction) -> None:
     s = b.add_parser("submit", help="one batch job for each whole chunk of the first N articles that has none yet")
     s.add_argument("--n", type=int, help="how many articles, counted from the start of the labeling order (default: all of the source; then the last chunk may be smaller)")
     s.add_argument("--source", choices=SOURCES, default="sample", help="what to label: the sample, or a gold set of data/gold/ (default: sample)")
-    s.add_argument("--name", help="run name (default: the model name, with -<source> after it for a gold set)")
+    s.add_argument("--task", choices=("detail", "gate"), default="detail", help="the question: detail (key issues, scope, impact) or gate (does the article carry ESG information at all) (default: detail)")
+    s.add_argument("--name", help="run name (default: the model name, with gate- before it for the gate question and -<source> after it for a gold set)")
     s.add_argument("--dry-run", action="store_true", help="show the estimated tokens and cost of each chunk, upload and submit nothing")
     s.add_argument("--redo", action="store_true", help="discard the run first: cancel its unfinished jobs, delete its files in the bucket and its labels, then submit again")
     s = b.add_parser("status", help="state of the batch jobs of a run")
     s.add_argument("--source", choices=SOURCES, default="sample", help="the source of the run, for its default name")
+    s.add_argument("--task", choices=("detail", "gate"), default="detail", help="the question: detail (key issues, scope, impact) or gate (does the article carry ESG information at all) (default: detail)")
     s.add_argument("--name", help="run name (default: the model name, with -<source> after it for a gold set)")
     s = b.add_parser("cancel", help="cancel the unfinished jobs of a run (its files and labels stay)")
     s.add_argument("--source", choices=SOURCES, default="sample", help="the source of the run, for its default name")
+    s.add_argument("--task", choices=("detail", "gate"), default="detail", help="the question: detail (key issues, scope, impact) or gate (does the article carry ESG information at all) (default: detail)")
     s.add_argument("--name", help="run name (default: the model name, with -<source> after it for a gold set)")
     s = b.add_parser("fetch", help="append the results of the finished jobs to the labels of the run")
     s.add_argument("--source", choices=SOURCES, default="sample", help="the source of the run, for its default name")
+    s.add_argument("--task", choices=("detail", "gate"), default="detail", help="the question: detail (key issues, scope, impact) or gate (does the article carry ESG information at all) (default: detail)")
     s.add_argument("--name", help="run name (default: the model name, with -<source> after it for a gold set)")
 
 
@@ -68,9 +72,9 @@ def _run_label(a: argparse.Namespace) -> None:
         from .label import batch
 
         if a.step == "submit":
-            batch.submit(a.n, a.name, a.dry_run, a.redo, a.source)
+            batch.submit(a.n, a.name, a.dry_run, a.redo, a.source, a.task)
         else:
-            getattr(batch, a.step)(a.name, a.source)
+            getattr(batch, a.step)(a.name, a.source, a.task)
     else:
         store.status(a.name)
 

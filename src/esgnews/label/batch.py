@@ -35,6 +35,7 @@ class Registry(BaseModel):
     fingerprint: str = ""  # of the request the jobs were made with
     chunk: int = 0  # articles per job; the jobs of a run all have this size, but the last one of a source read to its end
     source: str = "sample"  # what the run labels: the sample or a gold set
+    task: str = "detail"  # the question the run asks: detail or gate
     jobs: list[Job] = []
 
 
@@ -58,23 +59,25 @@ def _save(name: str, reg: Registry) -> None:
     _file(name).write_text(reg.model_dump_json(indent=1))
 
 
-def _request(a: Article) -> dict:
+def _request(a: Article, task: str) -> dict:
     """One line of the input file: the request for one article."""
+    q = prompt.QUESTIONS[task]
     return {"request": {
-        "systemInstruction": {"parts": [{"text": prompt.SYSTEM}]},
+        "systemInstruction": {"parts": [{"text": q.system}]},
         "contents": [{"role": "user", "parts": [{"text": prompt.user(a)}]}],
         "generationConfig": {"temperature": RUN.temperature, "maxOutputTokens": RUN.max_tokens, "responseMimeType": "application/json",
-                             "responseJsonSchema": prompt.SCHEMA, "thinkingConfig": {"thinkingLevel": GEMINI.thinking.upper()}}}}
+                             "responseJsonSchema": q.schema, "thinkingConfig": {"thinkingLevel": GEMINI.thinking.upper()}}}}
 
 
-def run_name(name: str | None, source: str) -> str:
-    """The name of a run: the given one, else the model name for the sample and the model name with the source for a gold set."""
-    return name or (GEMINI.model if source == "sample" else f"{GEMINI.model}-{source}")
+def run_name(name: str | None, source: str, task: str) -> str:
+    """The name of a run: the given one, else the model name (with gate- before it for the gate question) for the sample, and with -<source> after it for a gold set."""
+    base = GEMINI.model if task == "detail" else f"{task}-{GEMINI.model}"
+    return name or (base if source == "sample" else f"{base}-{source}")
 
 
-def _fingerprint(size: int, source: str) -> str:
-    """Identifies what the jobs of a run are: the chunk size, the source, the model, the text limit, and the request of the first article, which carries the instruction, the schema, the settings and the message format."""
-    return hashlib.md5(json.dumps([size, source, GEMINI.model, RUN.chars, _request(articles(1, 0, source)[0])], sort_keys=True).encode()).hexdigest()
+def _fingerprint(size: int, source: str, task: str) -> str:
+    """Identifies what the jobs of a run are: the chunk size, the source, the question, the model, the text limit, and the request of the first article, which carries the instruction, the schema, the settings and the message format."""
+    return hashlib.md5(json.dumps([size, source, task, GEMINI.model, RUN.chars, _request(articles(1, 0, source)[0], task)], sort_keys=True).encode()).hexdigest()
 
 
 def _key(text: str) -> str:
@@ -119,17 +122,17 @@ def _check(name: str, reg: Registry, fp: str) -> None:
         raise SystemExit(f"the jobs of run {name} were made with another chunk size, source, prompt, schema or settings than the current ones; replace them with: uv run esgnews label batch submit --redo")
 
 
-def submit(n: int | None, name: str | None, dry_run: bool, redo: bool, source: str = "sample") -> None:
+def submit(n: int | None, name: str | None, dry_run: bool, redo: bool, source: str, task: str) -> None:
     """Create one batch job of [batch] chunk articles for each chunk of the first n articles of the source that has none yet; with redo, first discard the run.
     Only whole chunks are submitted, except that the last chunk of a source read to its end (n omitted or at least its size) may be smaller."""
-    name, size, total = run_name(name, source), BATCH.chunk, count(source)
+    name, size, total = run_name(name, source, task), BATCH.chunk, count(source)
     n = total if n is None else min(n, total)
     chunks = -(-n // size) if n == total else n // size
     if not chunks:
         raise SystemExit(f"--n must cover at least one chunk of {size} articles")
     if n != total and n % size:
         print(f"[batch] only whole chunks are submitted: {n // size * size} of the {n} articles")
-    reg, fp = _load(name), _fingerprint(size, source)
+    reg, fp = _load(name), _fingerprint(size, source, task)
     if reg.jobs and not redo:
         _check(name, reg, fp)
     elif reg.jobs:
@@ -138,9 +141,9 @@ def submit(n: int | None, name: str | None, dry_run: bool, redo: bool, source: s
         else:
             _discard(name, reg)
         reg = Registry()
-    reg.fingerprint, reg.chunk, reg.source = fp, size, source
+    reg.fingerprint, reg.chunk, reg.source, reg.task = fp, size, source, task
     todo = [c for c in range(chunks) if c not in {j.chunk for j in reg.jobs}]
-    print(f"[batch] {chunks} chunks of up to {size} articles of {source}, {chunks - len(todo)} already submitted, {len(todo)} to submit as run {name}")
+    print(f"[batch] {chunks} chunks of up to {size} articles of {source}, {chunks - len(todo)} already submitted, {len(todo)} to submit as run {name} ({task} question)")
     if not todo:
         return
     if not dry_run:
@@ -148,7 +151,7 @@ def submit(n: int | None, name: str | None, dry_run: bool, redo: bool, source: s
     for c in todo:
         arts = articles(size, c * size, source)
         if dry_run:
-            tin = sum(len(prompt.user(a)) + len(prompt.SYSTEM) for a in arts) / 4
+            tin = sum(len(prompt.user(a)) + len(prompt.QUESTIONS[task].system) for a in arts) / 4
             tout = ANSWER_TOKENS * len(arts)
             cost = (tin * GEMINI.price_in + tout * GEMINI.price_out) / 1e6 * BATCH.discount
             print(f"[batch] chunk {c}: about {tin / 1e6:.2f}M input and {tout / 1e6:.2f}M output tokens, about ${cost:.2f} at the batch price")
@@ -156,13 +159,13 @@ def submit(n: int | None, name: str | None, dry_run: bool, redo: bool, source: s
         from google.genai.types import CreateBatchJobConfig
 
         src, dest = _uri(name, "in", c), _uri(name, "out", c)
-        bucket.blob(src.removeprefix(f"gs://{BATCH.bucket}/")).upload_from_string("".join(json.dumps(_request(a)) + "\n" for a in arts), content_type="application/json")
+        bucket.blob(src.removeprefix(f"gs://{BATCH.bucket}/")).upload_from_string("".join(json.dumps(_request(a, task)) + "\n" for a in arts), content_type="application/json")
         job = client.batches.create(model=GEMINI.model, src=src, config=CreateBatchJobConfig(dest=dest, display_name=f"{name}-{c:05d}"))
         reg.jobs.append(Job(chunk=c, name=job.name, src=src, dest=dest, state=job.state.name))
         _save(name, reg)  # after every job, so an interruption never loses one that exists
         print(f"[batch] chunk {c} submitted: {job.name}")
     if dry_run:
-        print("\n[batch] first request:\n" + json.dumps(_request(articles(1, todo[0] * size, source)[0]), indent=1)[:1500])
+        print("\n[batch] first request:\n" + json.dumps(_request(articles(1, todo[0] * size, source)[0], task), indent=1)[:1500])
 
 
 def _refresh(name: str, reg: Registry) -> None:
@@ -173,8 +176,8 @@ def _refresh(name: str, reg: Registry) -> None:
     _save(name, reg)
 
 
-def status(name: str | None, source: str = "sample") -> None:
-    name = run_name(name, source)
+def status(name: str | None, source: str, task: str) -> None:
+    name = run_name(name, source, task)
     reg = _load(name)
     if not reg.jobs:
         print(f"no batch jobs for run {name}")
@@ -184,17 +187,17 @@ def status(name: str | None, source: str = "sample") -> None:
         print(f"chunk {j.chunk:>5}  {j.state:<22}{'fetched' if j.fetched else ''}")
 
 
-def cancel(name: str | None, source: str = "sample") -> None:
+def cancel(name: str | None, source: str, task: str) -> None:
     """Cancel the unfinished jobs of a run; its files in the bucket, its registry and its labels stay."""
-    name = run_name(name, source)
+    name = run_name(name, source, task)
     reg = _load(name)
     if not reg.jobs:
         raise SystemExit(f"no batch jobs for run {name}")
     _cancel_unfinished(reg)
-    status(name, source)
+    status(name, source, task)
 
 
-def _record(line: dict, by_key: dict[str, list[Article]], model: str) -> Record | None:
+def _record(line: dict, by_key: dict[str, list[Article]], model: str, task: str) -> Record | None:
     """The Record for one result line, or None when no article of the chunk made that request."""
     try:
         text = line["request"]["contents"][0]["parts"][0]["text"]
@@ -216,16 +219,16 @@ def _record(line: dict, by_key: dict[str, list[Article]], model: str) -> Record 
         reason = (resp.get("candidates") or [{}])[0].get("finishReason", "no candidates")
         return rec.model_copy(update={"error": f"no answer: {reason}"})
     text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-    return prompt.apply(rec.model_copy(update={"raw": text}), text)
+    return prompt.apply(rec.model_copy(update={"raw": text}), text, task)
 
 
-def fetch(name: str | None, source: str = "sample") -> None:
+def fetch(name: str | None, source: str, task: str) -> None:
     """Download the results of the finished jobs not fetched yet and append them to data/labels/<name>.jsonl."""
-    name = run_name(name, source)
+    name = run_name(name, source, task)
     reg = _load(name)
     if not reg.jobs:
         raise SystemExit(f"no batch jobs for run {name}")
-    _check(name, reg, _fingerprint(reg.chunk, reg.source))
+    _check(name, reg, _fingerprint(reg.chunk, reg.source, reg.task))
     _refresh(name, reg)
     bucket, pt, ct, ok, failed = _bucket(), 0, 0, 0, 0
     for j in reg.jobs:
@@ -239,7 +242,7 @@ def fetch(name: str | None, source: str = "sample") -> None:
             by_key.setdefault(_key(prompt.user(a)), []).append(a)
         blobs = [b for b in bucket.list_blobs(prefix=j.dest.removeprefix(f"gs://{BATCH.bucket}/")) if b.name.endswith(".jsonl")]
         folder = max((b.name.rsplit("/", 1)[0] for b in blobs), default="")  # a job writes into its own prediction-model-<time> folder under dest; the latest is this job's, an older one is the output of an earlier job
-        recs = [r for b in blobs if b.name.startswith(folder + "/") for ln in b.download_as_text().splitlines() if ln.strip() and (r := _record(json.loads(ln), by_key, GEMINI.model))]
+        recs = [r for b in blobs if b.name.startswith(folder + "/") for ln in b.download_as_text().splitlines() if ln.strip() and (r := _record(json.loads(ln), by_key, GEMINI.model, reg.task))]
         with (LABELS / f"{name}.jsonl").open("a") as out:
             out.writelines(r.model_dump_json() + "\n" for r in recs)
         j.fetched = True

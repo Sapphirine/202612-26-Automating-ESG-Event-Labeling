@@ -44,8 +44,8 @@ cluster_iters = 15
 seed = 1
 
 [split]
-val_share = 0.20      # share of the labeled articles, and of each key issue, that goes to validation
+val_share = 0.20      # share of the labeled articles, and of each gate answer, that goes to validation
 test_share = 0.20     # share that goes to test; the rest is training data
 group_cos = 0.90      # articles with at least this cosine similarity are kept in one group, and so in one split
 max_group = 50        # a larger group is training data only, so that one group cannot take up the evaluation sets
-seed = 1              # orders the groups with equally rare issues
+seed = 1              # orders the groups with equally rare strata

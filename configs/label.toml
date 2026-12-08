@@ -18,6 +18,10 @@ environmental = ["Carbon Emissions", "Product Carbon Footprint", "Financing Envi
 social = ["Labor Management", "Health & Safety", "Human Capital Development", "Supply Chain Labor Standards", "Product Safety & Quality", "Chemical Safety", "Consumer Financial Protection", "Privacy & Data Security", "Responsible Investment", "Health & Demographic Risk", "Controversial Sourcing", "Community Relations", "Access to Communications", "Access to Finance", "Access to Health Care", "Opportunities in Nutrition & Health"]
 governance = ["Ownership & Control", "Board", "Pay", "Accounting", "Business Ethics", "Tax Transparency"]
 
+# The first step of the cascade: one yes/no question per article, worded to let in what the detailed labeling would examine. The student learns this answer.
+[gate]
+instruction = """You decide whether a financial news article carries ESG information, using the MSCI ESG key issue framework. You get the article's date, title and full text (a paragraph of an article may come without date and title), and you answer with one JSON object and nothing else. "esg" is true when the article reports or discusses an environmental, social or governance matter that relates to one of the key issues below, whether it concerns a company, an industry or the market as a whole, and whether or not ESG is the main topic of the article or the link to a key issue is indirect. "esg" is false when the article has no such matter, as with ordinary market, earnings or deal news. When in doubt, answer true: every article you let through is examined by a later step, and an article you reject is lost."""
+
 [run]
 chars = 0                 # characters of the article text sent; 0 sends it whole
 max_tokens = 2048         # longest answer, in tokens (for Gemini the thinking tokens count against it)
