@@ -9,5 +9,7 @@ EMBEDDINGS = DATA / "embeddings"  # embeddings of the distinct article bodies, m
 SAMPLES = DATA / "samples"  # articles drawn for labeling, and their split into train, validation and test
 GOLD = DATA / "gold"  # the gold sets (ML-ESG, ESG-FTSE) in the columns of the sample, so that labeling reads it like one; never split or trained on
 LABELS = DATA / "labels"  # the teacher's answers, one JSON Lines file per run
+MODELS = DATA / "models"  # the trained student, one folder per run, with its threshold
+PREDICTIONS = DATA / "predictions"  # the student's scores for a split or a gold set
 TMP = DATA / "tmp"  # spill files of the query engine; safe to delete when nothing is running
 RUN = DATA / "run"  # pid registry and logs of background services

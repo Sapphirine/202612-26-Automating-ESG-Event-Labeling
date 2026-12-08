@@ -1,0 +1,21 @@
+# Student parameters. A small encoder is fine-tuned to answer the gate question (does the article carry ESG information) from the articles of the sample split by `data split`;
+# the labels are the gate answers of the teacher (label batch submit --task gate). Everything runs on the local GPU, nothing is served.
+
+[model]
+repo = "answerdotai/ModernBERT-base"   # encoder with a linear classification head; the run is named <model>-<max_length>
+max_length = 2048        # tokens of the article (title and text) the student reads; a longer article is cut at the end
+dropout = 0.1            # dropout of the embeddings, the attention, the feed-forward layers and the classification head while training (ModernBERT's own default is 0); it is off when predicting
+attention = "flash_attention_2"   # attention kernel: flash_attention_2 (fetched once from the Hugging Face kernels hub, no compiling; about 1.3x faster at 2048 tokens) or sdpa (PyTorch)
+
+[fit]
+epochs = 5
+lr = 2e-5
+weight_decay = 0.01
+warmup = 0.1             # share of the steps over which the learning rate rises; it then falls linearly to zero
+batch = 32               # articles per optimizer step
+micro_tokens = 4096      # padded tokens per forward pass while training; a step is split into passes of this size (lower it if the GPU runs out of memory)
+eval_tokens = 16384      # padded tokens per forward pass when predicting
+seed = 1
+
+[check]
+target_recall = 0.95     # share of the ESG events of the validation set (the teacher's detailed labels) the threshold has to let through

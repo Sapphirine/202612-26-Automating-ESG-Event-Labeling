@@ -8,13 +8,14 @@ All commands run from the repository root, in WSL, through uv (`uv sync` once to
 ## Layout
 
 ```
-configs/             one TOML file per module (data, embed, label), validated by pydantic: an unknown key is an error
+configs/             one TOML file per module (data, embed, label, train), validated by pydantic: an unknown key is an error
 src/esgnews/data/    download, stage, embeddings, sample, split, gold; db.py is the DuckDB setup they share
 src/esgnews/embed/   the embedding service: client, server, model, process management
 src/esgnews/label/   the teacher: prompt and answer schema, batch jobs, labels
+src/esgnews/train/   the student: fine-tuning, predictions, the threshold check
 envs/embed-service/  the separate TensorFlow environment of the embedding service
 scripts/             validate_prompt.py, a stand-alone check of the prompt
-data/                everything generated, ignored by git: raw, news, embeddings, samples, gold, labels, run, tmp
+data/                everything generated, ignored by git: raw, news, embeddings, samples, gold, labels, models, predictions, run, tmp
 ```
 
 ## Data module
@@ -130,6 +131,18 @@ The teacher is Gemini on Vertex AI, used through batch inference: half the price
 
 A labeled gold set is read against its gold label. `mlesg1` is read against `issue`: the first issue the teacher lists, and whether any listed issue matches. `esgftse` is read against `relevant`, and the teacher says relevant when `issues` is not `["none"]` and `scope` is `company` (the strict reading: ESG-FTSE counts an article only when it names a company and has an ESG topic), or, in the wider reading, whenever `issues` is not `["none"]`; a gate run is read directly, `esg` against `relevant`. ESG-FTSE is 30% relevant because its ten companies were chosen for their ESG news, against 3% to 5% in the labeled sample, so the recall found on it can be compared with the sample's, its precision cannot. The scoring is not implemented in the repository yet.
 
+## Student
+
+The student is an encoder with a linear head, fine-tuned end to end on the local GPU to answer the gate question (does the article carry ESG information); it is not served. It trains on the `train` split of `data/samples/split.parquet` with the teacher's gate answers as labels, and the epoch with the best average precision on `val` is kept. Settings are in `configs/train.toml`; the extra dependencies (PyTorch with CUDA, `transformers`) are the `train` group of `pyproject.toml`, installed by `uv sync`.
+
+```
+uv run esgnews train fit [--name N] [--limit N] [--redo]   # train; data/models/<name>/ gets the best epoch and fit.json (settings, loss and average precision per epoch); an existing run is not replaced without --redo; --limit is a trial run
+uv run esgnews train predict --source val       # scores of a split (train, val, test) or a gold set (esgftse, mlesg1): data/predictions/<name>-<source>.parquet
+uv run esgnews train check                      # the threshold on val, then val, test and ESG-FTSE read at it; written to data/models/<name>/check.json
+```
+
+The run is named after the model and `max_length` (`modernbert-base-2048`). The student reads the title and the text without the date, cut at the end to `max_length` tokens (the sample's articles have a median of about 900 tokens, and 43% are longer than 1,024). `dropout` (0.1) is applied to the embeddings, the attention, the feed-forward layers and the head while training; it is off when predicting. Attention runs on the FlashAttention 2 kernel (`attention` in `configs/train.toml`; the compiled kernel is fetched once from the Hugging Face kernels hub, nothing is built; `sdpa` is the PyTorch fallback), about 1.3x faster than `sdpa` at 2,048 tokens on the RTX 4070 SUPER. Training and prediction show progress bars. A step takes `batch` articles, split into forward passes of at most `micro_tokens` padded tokens. `check` sets the threshold on `val` only: the highest score that still lets through `target_recall` (95%) of the articles the teacher's detailed labels report an ESG event for; `test` and ESG-FTSE are read at that threshold afterwards. Only the first 20,000 articles of the sample have detailed labels, so a split holds only about 170 events and the recall comes with its 95% interval. Scores are predictions of a model: `fit` deletes those of an earlier model of the same name.
+
 ## Evaluation
 
 Evaluation is done outside this repository, by a teammate, from the files it produces: the labels of `data/labels/` (`article_id`, then `issues`, `scope`, `impact_type`, or `esg` for a gate run), `data/gold/` and `data/samples/split.parquet`. The repository has no scoring code; the figures below were computed with throwaway scripts.
@@ -144,7 +157,7 @@ Evaluation is done outside this repository, by a teammate, from the files it pro
 | Sampling | Done (`data sample`): 199,981 articles, 99,981 random and 100,000 by embedding cluster; labeling stops wherever the budget ends. |
 | Group split and leakage audit | Rewritten to run after labeling (`data split`, stratified by the gate answer); not run yet. The 20,000 gate labels exist, and the split is made once, when the labeling is final. The split made earlier, before labeling, is obsolete. |
 | Labeling | Done as a module (`label batch` submit, status, cancel, fetch; `label status`; Gemini batch jobs on Vertex AI). The teacher is Gemini 3.8 Flash. The first 20,000 articles of the sample were labeled on 2026-12-06: 19,997 answers, none failed, about $22 at the batch price. 846 of them (4.2%) report an ESG matter: 3.2% in the random part, 5.3% in the coverage part; by scope 679 company, 145 industry, 22 general. The gate question (`--task gate`) was run on the same 20,000: 4,085 (20.4%) carry ESG information (17.9% of the random part, 22.9% of the coverage part) and 845 of the 846 detailed events are among them; about $17.5. The label schema in `configs/label.toml` (issues, scope, impact type) is still provisional. |
-| Training, inference | Not started. Planned (the cascade): the student learns only the gate label (`esg`), its threshold is set on validation so that its recall of the detailed events is at least 95%, and the teacher labels in detail (issues, scope, impact type) the articles the student lets through. |
+| Training, inference | The student is written (`train fit`, `predict`, `check`; ModernBERT-base on the local GPU, gate label); not trained yet. The cascade: its threshold is set on validation so that its recall of the detailed events is at least 95%, and the teacher labels in detail (issues, scope, impact type) the articles the student lets through; that last step is not written. |
 | Evaluation | With a teammate, outside the repository. |
 | ESG-FTSE gold set | `data download esgftse` and `data gold esgftse` are written and run; binary relevance only (3,894 articles after the duplicates). Labeled with both questions (about $3 each). The gate question finds 1,140 of the 1,177 relevant articles (recall 96.9%, precision 42.5%, 2,684 of 3,894 let through); the detailed labels read as `issues` not `none` find 88.1% (precision 52.1%). The scoring is a throwaway script. |
 | ML-ESG gold set | Done: `data download mlesg1` and `data gold mlesg1` (gated on Hugging Face; English test set only, 300 paragraphs, 33 of the 35 key issues, key issue labels only, CC BY-NC-ND 4.0). English impact-type labels (ML-ESG-2) are available on request to the organizers only. |

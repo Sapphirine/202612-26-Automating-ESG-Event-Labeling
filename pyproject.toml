@@ -17,6 +17,24 @@ dependencies = [
     "pydantic>=2.14.4",
 ]
 
+[dependency-groups]
+train = [
+    "torch>=2.6",           # the student is trained on the local GPU; the CUDA wheel comes from the index below
+    "transformers>=4.48",   # first release with ModernBERT
+    "tqdm",                 # progress bars of training and prediction
+]
+
+[tool.uv]
+default-groups = ["train"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [project.scripts]
 esgnews = "esgnews.cli:main"
 

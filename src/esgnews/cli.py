@@ -79,6 +79,34 @@ def _run_label(a: argparse.Namespace) -> None:
         store.status(a.name)
 
 
+def _add_train(sub: argparse._SubParsersAction) -> None:
+    from .train.config import NAME
+    from .train.predict import SOURCES
+
+    t = sub.add_parser("train", help="the student: fine-tune an encoder to answer the gate question, predict, check (needs the local GPU)").add_subparsers(dest="action", required=True)
+    s = t.add_parser("fit", help="train on the train split, keep the epoch with the best average precision on the validation split")
+    s.add_argument("--name", help=f"run name (default: {NAME})")
+    s.add_argument("--limit", type=int, help="use only the first N articles of the train and the validation split (a trial run)")
+    s.add_argument("--redo", action="store_true", help="replace an existing run of this name (default: refuse)")
+    s = t.add_parser("predict", help="score the articles of a split or a gold set")
+    s.add_argument("--source", choices=SOURCES, required=True, help="what to score")
+    s.add_argument("--name", help=f"run name (default: {NAME})")
+    s = t.add_parser("check", help="set the threshold on the validation split and read it on the validation and test splits and on ESG-FTSE")
+    s.add_argument("--name", help=f"run name (default: {NAME})")
+
+
+def _run_train(a: argparse.Namespace) -> None:
+    if a.action == "fit":
+        from .train.fit import fit
+        fit(a.name, a.limit, a.redo)
+    elif a.action == "predict":
+        from .train.predict import predict
+        predict(a.name, a.source)
+    else:
+        from .train.check import check
+        check(a.name)
+
+
 def _run_embed(a: argparse.Namespace) -> None:
     from .embed import manage
 
@@ -122,5 +150,6 @@ def main() -> None:
     _add_data(sub)
     _add_embed(sub)
     _add_label(sub)
+    _add_train(sub)
     a = p.parse_args()
-    {"data": _run_data, "embed": _run_embed, "label": _run_label}[a.cmd](a)
+    {"data": _run_data, "embed": _run_embed, "label": _run_label, "train": _run_train}[a.cmd](a)
