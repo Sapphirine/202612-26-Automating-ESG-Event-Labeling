@@ -1,0 +1,134 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.6in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs,tabularx,enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\arraystretch}{1.12}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\pagestyle{empty}
+\renewcommand{\c}[1]{\texttt{\detokenize{#1}}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setlist{nosep,leftmargin=1.2em}
+
+\begin{document}
+
+% ------------------------------------------------------------------ page 1
+{\large\bfseries ESGnews Daily Report --- Architecture and Frontend Scope}\hfill {\small Draft \today}
+
+\vspace{2pt}
+\textbf{Purpose.}
+Every day, fetch financial news, keep the articles that carry ESG information, label each one (ESG key issues, scope, impact) and summarise it with an LLM, then publish a browsable report whose items link to the original articles.
+The report is also kept per day, so past days can be browsed.
+
+\textbf{Architecture.}
+Four decoupled parts. They share nothing but a SQLite file and HTTP/JSON; none of them imports another's code.
+
+\vspace{4pt}
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, text width=2.75cm, minimum height=1.55cm, inner sep=3pt},
+  arr/.style={-{Stealth[length=5pt]}, thick},
+  node distance=0.75cm]
+\node[box] (src) {\textbf{News source}\\Alpaca News API\\(headline, summary, link, time; full text for some articles)};
+\node[box, right=of src] (pipe) {\textbf{Pipeline}\\Airflow DAG, daily\\fetch $\to$ dedup $\to$ prefilter $\to$ LLM label + summary $\to$ load};
+\node[box, right=of pipe] (db) {\textbf{Database}\\SQLite\\one row per ESG article};
+\node[box, right=of db] (api) {\textbf{API}\\FastAPI, read-only\\JSON over HTTP};
+\node[box, right=of api] (fe) {\textbf{Frontend}\\separate web app\\talks to the API only};
+\draw[arr] (src) -- (pipe);
+\draw[arr] (pipe) -- (db);
+\draw[arr] (db) -- (api);
+\draw[arr] (api) -- (fe);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+\item \textbf{Pipeline.} Runs once a day (and can backfill past dates). The prefilter is a small classifier that drops most articles; the LLM then labels the rest and writes a short summary. Articles the LLM finds to have no ESG content are dropped, so every stored article has ESG issues, a scope and an impact type. Each step can be retried independently.
+\item \textbf{Database.} Stores metadata, labels, summary and the original link. The article body is \emph{not} stored or served, only our summary and the link.
+\item \textbf{API.} Read-only; specified on page 2. Pages are organised by \emph{report date} (a New York calendar day).
+\item \textbf{Frontend.} Technology is the frontend's choice. The API address must be configurable, so a later move to a server only changes that address.
+\end{itemize}
+
+\textbf{Frontend functions.}
+\begin{itemize}
+\item \textbf{Daily report page} (default: the latest report). A header with the date and counts (articles fetched, articles passed, per-pillar and per-issue counts), then the article list as cards.
+\item \textbf{Article card.} Title as a link to the original (opens in a new tab), source, publication time (UTC from the API, show in a chosen time zone), issue tags grouped by pillar (E, S, G), scope and impact badges, the LLM summary. Summaries are shown in full.
+\item \textbf{Filters.} Pillar, issue (multiple), scope, impact type, source, and a keyword box. Filter options come from \c{/meta}; counts next to options come from the report header.
+\item \textbf{History.} A list of dates that have a report, with article counts; choosing a date opens that day's report page. A date-range selector is optional.
+\item \textbf{Paging.} 50 items per page (page buttons or infinite scroll). Empty states: no report for a date (HTTP 404), no article matching the filters.
+\item \textbf{Out of scope for v1.} Article detail page (cards link straight to the original), trend charts, accounts, anything that displays or uses \c{student_score}.
+\end{itemize}
+
+\newpage
+% ------------------------------------------------------------------ page 2
+{\large\bfseries ESGnews Daily Report --- REST API v1}\hfill {\small Draft \today}
+
+\vspace{2pt}
+Read-only JSON API (FastAPI) over the daily report database. Base path \c{/api/v1}. No authentication (local use).
+The pipeline writes the database; the API never writes. Article text is not stored or served: each item carries an LLM summary and a link to the original.
+
+\textbf{Conventions.}
+\c{report_date} is a calendar date in \c{America/New_York} (\c{YYYY-MM-DD}); \c{published_at} is UTC (ISO 8601, \c{Z}).
+Lists are paged with \c{limit}/\c{offset} and return \c{{total, limit, offset, items}}.
+Errors return \c{{"detail": "..."}} with HTTP 404 (not found) or 422 (invalid parameter).
+
+\textbf{Endpoints.}
+
+\begin{tabularx}{\linewidth}{@{}l l Y@{}}
+\toprule
+Method & Path & Returns \\
+\midrule
+GET & \c{/health} & \c{{status, latest_report_date, model_version}} \\
+GET & \c{/meta} & \c{{issues:[{id, name, pillar}], scopes:[...], impact_types:[...]}}; the 35 key issues, for building filters \\
+GET & \c{/reports} & History list, newest first: \c{items:[{date, article_count}]}. Params: \c{from}, \c{to}, \c{limit}, \c{offset} \\
+GET & \c{/reports/{date}} & One day's header: \c{{date, fetched, passed, article_count, by_issue, by_scope, by_impact}}; the last three map value $\to$ count. 404 if no report \\
+GET & \c{/articles} & Paged articles (below) \\
+\bottomrule
+\end{tabularx}
+
+\textbf{\c{GET /articles} parameters} (all optional, combined with AND).
+
+\begin{tabularx}{\linewidth}{@{}l l Y@{}}
+\toprule
+Parameter & Values & Meaning \\
+\midrule
+\c{report_date} & \c{YYYY-MM-DD} & One day; or use \c{from} / \c{to} for a range \\
+\c{issue} & issue id, repeatable & Any of the given issues \\
+\c{pillar} & \c{E}, \c{S}, \c{G} & Parent group of the issues \\
+\c{scope} & \c{company}, \c{industry}, \c{general} & \\
+\c{impact_type} & \c{opportunity}, \c{risk}, \c{cannot_distinguish} & \\
+\c{source} & string & Publisher / feed name \\
+\c{q} & string & Keyword match on title and summary \\
+\c{sort} & \c{published_desc} (default), \c{score_desc} & \c{score_desc} is for debugging only \\
+\c{limit}, \c{offset} & int & Default 50, max 200 \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Article object.}
+
+\begin{tabularx}{\linewidth}{@{}l l Y@{}}
+\toprule
+Field & Type & Notes \\
+\midrule
+\c{id} & string & Stable identifier \\
+\c{title} & string & Headline \\
+\c{source} & string, nullable & Publisher / feed; depends on the news provider \\
+\c{url} & string & Link to the original article \\
+\c{published_at} & string & UTC \\
+\c{report_date} & string & New York date of the report the article belongs to \\
+\c{issues} & string[] & 1--3 ids, lowercase with underscores (e.g.\ \c{carbon_emissions}); see \c{/meta} \\
+\c{pillars} & string[] & Subset of \c{E}, \c{S}, \c{G}, derived from \c{issues} \\
+\c{scope} & string & \c{company}, \c{industry} or \c{general} \\
+\c{impact_type} & string & \c{opportunity}, \c{risk} or \c{cannot_distinguish} \\
+\c{summary} & string & LLM summary of the article \\
+\c{student_score} & number & Prefilter probability in $[0,1]$. \textbf{Debug only: the frontend must not display or use it} \\
+\bottomrule
+\end{tabularx}
+
+\vspace{2pt}
+Only articles with ESG content appear, so \c{scope} and \c{impact_type} are never \c{none}.
+There is no article-detail endpoint: the frontend links to \c{url}. A trend endpoint (counts per issue per day) is not part of v1.
+
+\end{document}

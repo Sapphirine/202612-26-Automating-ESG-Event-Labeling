@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+.ruff_cache/
+
+# Secrets and local data
+.env
+*.env
+/scratch/
+/models/
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.jsonl
+
+# LaTeX build files (docs/spec.pdf is kept)
+docs/*.aux
+docs/*.log
+docs/*.out
