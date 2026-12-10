@@ -33,7 +33,7 @@ Four decoupled parts. They share nothing but a SQLite file and HTTP/JSON; none o
   arr/.style={-{Stealth[length=5pt]}, thick},
   node distance=0.75cm]
 \node[box] (src) {\textbf{News source}\\Alpaca News API\\(headline, summary, link, time; full text for some articles)};
-\node[box, right=of src] (pipe) {\textbf{Pipeline}\\Airflow DAG, daily\\fetch $\to$ dedup $\to$ prefilter $\to$ LLM label + summary $\to$ load};
+\node[box, right=of src] (pipe) {\textbf{Pipeline}\\Airflow DAG, hourly\\fetch $\to$ dedup $\to$ prefilter $\to$ LLM label + summary $\to$ load};
 \node[box, right=of pipe] (db) {\textbf{Database}\\SQLite\\one row per ESG article};
 \node[box, right=of db] (api) {\textbf{API}\\FastAPI, read-only\\JSON over HTTP};
 \node[box, right=of api] (fe) {\textbf{Frontend}\\separate web app\\talks to the API only};
@@ -45,7 +45,7 @@ Four decoupled parts. They share nothing but a SQLite file and HTTP/JSON; none o
 \end{center}
 
 \begin{itemize}
-\item \textbf{Pipeline.} Runs once a day (and can backfill past dates). The prefilter is a small classifier that drops most articles; the LLM then labels the rest and writes a short summary. Articles the LLM finds to have no ESG content are dropped, so every stored article has ESG issues, a scope and an impact type. Each step can be retried independently.
+\item \textbf{Pipeline.} Runs every hour and adds the new articles of the current day to that day's report, so \emph{today's report grows through the day} (a past day is final; past dates can be backfilled). The prefilter is a small classifier that drops most articles; the LLM then labels the rest and writes a short summary. Articles the LLM finds to have no ESG content are dropped, so every stored article has ESG issues, a scope and an impact type. Each step can be retried independently.
 \item \textbf{Database.} Stores metadata, labels, summary and the original link. The article body is \emph{not} stored or served, only our summary and the link.
 \item \textbf{API.} Read-only; specified on page 2. Pages are organised by \emph{report date} (a New York calendar day).
 \item \textbf{Frontend.} Technology is the frontend's choice. The API address must be configurable, so a later move to a server only changes that address.
@@ -53,7 +53,7 @@ Four decoupled parts. They share nothing but a SQLite file and HTTP/JSON; none o
 
 \textbf{Frontend functions.}
 \begin{itemize}
-\item \textbf{Daily report page} (default: the latest report). A header with the date and counts (articles fetched, articles passed, per-pillar and per-issue counts), then the article list as cards.
+\item \textbf{Daily report page} (default: the latest report). The page for today can change between visits, so it should be reloadable (a refresh button or a periodic reload). A header with the date and counts (articles fetched, articles passed, per-pillar and per-issue counts), then the article list as cards.
 \item \textbf{Article card.} Title as a link to the original (opens in a new tab), source, publication time (UTC from the API, show in a chosen time zone), issue tags grouped by pillar (E, S, G), scope and impact badges, the LLM summary. Summaries are shown in full.
 \item \textbf{Filters.} Pillar, issue (multiple), scope, impact type, source, and a keyword box. Filter options come from \c{/meta}; counts next to options come from the report header.
 \item \textbf{History.} A list of dates that have a report, with article counts; choosing a date opens that day's report page. A date-range selector is optional.

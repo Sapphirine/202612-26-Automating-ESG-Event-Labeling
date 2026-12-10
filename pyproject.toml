@@ -1,0 +1,39 @@
+[project]
+name = "esgnews-daily"
+version = "0.1.0"
+description = "ESGnews daily report: the pipeline (fetch, prefilter, LLM label and summary, SQLite) and the read-only REST API over it"
+requires-python = ">=3.12,<3.14"  # Airflow and torch do not publish wheels for newer Pythons yet
+dependencies = [
+    # api
+    "fastapi[standard]>=0.115",
+    # pipeline
+    "apache-airflow>=3.0",   # schedules the daily run (pipeline/dags); Airflow does not run on native Windows, so use WSL/Linux
+    "google-genai>=3.7.0",   # the LLM (Gemini on Vertex AI)
+    "httpx>=0.27",           # the Alpaca news API
+    "numpy>=2.0",
+    "pydantic>=2.8",
+    "pydantic-settings>=2.5",
+    "tqdm>=4.66",            # progress bar of the LLM step
+    "torch>=2.6",            # runs the student; CPU is enough for a day of articles
+    "transformers>=4.48",    # first release with ModernBERT
+]
+
+[project.scripts]
+esgnews-daily = "esgnews_daily.run:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+environments = ["sys_platform == 'linux'"]  # resolve for Linux (WSL) only; Airflow has no native Windows support
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pipeline/esgnews_daily"]  # the API (api/app) is run from source, not installed
+
+[tool.pytest.ini_options]
+testpaths = ["api/tests", "pipeline/tests"]
+pythonpath = ["api", "pipeline"]

@@ -1,0 +1,254 @@
+/* ESGnews daily report: presentation only; data and API logic stay in app.js.
+
+   Colour system (every text/background pair below is at least WCAG AA, 4.5:1 for text):
+   - Brand: raspberry (--brand) on a near-white page; the header is a dark plum so that it anchors the page.
+   - The three pillars have their own hue, used the same way everywhere (code square, bar, dot, issue chips):
+       E green, S blue, G amber.
+   - Impact is the only place that uses red/green for meaning: risk red, opportunity green, "cannot distinguish" grey.
+     Each impact badge also has a symbol, so it does not depend on colour alone. */
+:root {
+  color-scheme: light;
+  font-family: "Nunito", "Trebuchet MS", "Segoe UI", sans-serif;
+
+  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+
+  --page: #f7f3f5;
+  --panel: #ffffff;
+  --text: #2a1f26;         /* 15.9:1 on white */
+  --muted: #6a5a63;        /* 6.5:1 on white, 5.9:1 on the page */
+  --border: #ddd0d7;
+  --border-strong: #b9a6b0;
+  --shadow: 0 1px 2px rgba(42, 31, 38, .06), 0 4px 14px rgba(42, 31, 38, .06);
+  --shadow-hover: 0 2px 4px rgba(42, 31, 38, .08), 0 8px 22px rgba(42, 31, 38, .10);
+
+  --brand: #8a2f57;        /* 8.0:1 on white */
+  --brand-dark: #5e1f3c;   /* 10.3:1 on --brand-tint */
+  --brand-tint: #f6e9ef;
+  --header: #4a1d33;       /* 13.9:1 with white text */
+
+  --e: #1f7a4d;  --e-tint: #e3f3ea;  --e-ink: #14633b;  /* white on --e 5.3:1; --e-ink on --e-tint 6.4:1 */
+  --s: #2563a8;  --s-tint: #e6eef8;  --s-ink: #174f8c;  /* white on --s 6.1:1; --s-ink on --s-tint 7.1:1 */
+  --g: #a85a12;  --g-tint: #fbefdf;  --g-ink: #8a4a0c;  /* white on --g 5.1:1; --g-ink on --g-tint 6.0:1 */
+
+  --risk: #b42318;         --risk-tint: #fdeceb;   /* 5.8:1 */
+  --opp: #14633b;          --opp-tint: #e3f3ea;    /* 6.4:1 */
+  --neutral: #4d4047;      --neutral-tint: #efe9ec;
+
+  color: var(--text);
+  background: var(--page);
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-variant-numeric: tabular-nums; font-size: 14px; line-height: 1.55; background: var(--page); color: var(--text); letter-spacing: .005em; }
+html, body, button, input, select, textarea { font-family: "Nunito", "Trebuchet MS", "Segoe UI", sans-serif; }
+button, input, select { font: inherit; }
+button, select { cursor: pointer; }
+[hidden] { display: none !important; }
+
+/* Controls */
+button {
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  padding: 7px 13px;
+  color: var(--text);
+  border-radius: 12px;
+  font-weight: 700;
+  transition: background .12s, border-color .12s, box-shadow .12s;
+}
+button:hover { background: var(--brand-tint); border-color: var(--brand); }
+button:disabled { cursor: default; opacity: .5; }
+button:disabled:hover { background: var(--panel); border-color: var(--border-strong); }
+input, select {
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  padding: 7px 10px;
+  border-radius: 12px;
+  min-height: 36px;
+  color: var(--text);
+}
+input::placeholder { color: var(--muted); opacity: 1; }
+input:hover, select:hover { border-color: var(--brand); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, a:focus-visible {
+  outline: 3px solid #2563a8;
+  outline-offset: 2px;
+}
+a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+a:hover { color: var(--brand-dark); }
+
+/* Header */
+.site-header {
+  background: var(--header);
+  color: #ffffff;
+  padding: 12px max(16px, calc((100vw - 1000px) / 2));
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
+  box-shadow: 0 2px 10px rgba(42, 31, 38, .25);
+}
+.site-title { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.site-title strong { font-size: 21px; font-weight: 900; letter-spacing: -.018em; color: #ffffff; }
+.site-title small { font-size: 12px; font-weight: 500; color: #ead7e0; }  /* 10.5:1 on the header */
+.side-nav { display: flex; gap: 6px; }
+.site-header .nav-item {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, .45);
+  color: #ffffff;
+  padding: 5px 12px;
+}
+.site-header .nav-item:hover { background: rgba(255, 255, 255, .14); border-color: #ffffff; }
+.site-header .nav-item.active { background: #ffffff; border-color: #ffffff; color: var(--brand-dark); }
+.site-header a:focus-visible, .site-header button:focus-visible { outline-color: #ffffff; }
+.system-info { margin-left: auto; display: flex; align-items: center; gap: 9px; font-size: 12px; color: #ead7e0; }
+.mode-label { font-weight: 800; letter-spacing: .04em; }
+.mode-label.live, .server-status.live { color: #8be0b0; }  /* 8.4:1 on the header */
+.status-dot { display: inline-block; background: currentColor; height: 7px; width: 7px; border-radius: 50%; margin-right: 5px; }
+
+/* Page */
+.page-content { max-width: 1000px; margin: 0 auto; padding: 28px 16px 36px; }
+.breadcrumb { display: none; }
+.hero { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 14px; padding: 0 0 17px; border-bottom: 2px solid var(--brand); }
+h1, h2, h3, .site-title strong { letter-spacing: -.018em; font-weight: 800; }
+h1 { font-family: var(--serif); font-size: 30px; font-weight: 700; margin: 0 0 5px; color: var(--brand-dark); }
+h2 { font-size: 18px; margin: 0 0 12px; color: var(--text); }
+h3 { font-size: 15px; margin: 0 0 7px; }
+p { margin: 0 0 8px; }
+.hero p { color: var(--muted); font-size: 13px; max-width: 560px; }
+.hero-controls { display: flex; align-items: center; gap: 8px; }
+.hero-controls label { font-weight: 800; font-size: 12px; color: var(--text); }
+
+.demo-notice, .alert-area { margin: 16px 0; padding: 9px 14px; border: 1px solid #d6b36a; background: #fff6e0; color: #5c4210; font-size: 12px; border-radius: 14px; }
+.alert-area { border-color: #e0a29b; background: var(--risk-tint); color: #7a1a12; }
+
+/* Panels */
+.report-box { border: 1px solid var(--border); padding: 16px; margin: 16px 0; background: var(--panel); border-radius: 18px; box-shadow: var(--shadow); }
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.stat-card {
+  min-height: 80px;
+  border: 1px solid #ebd5df;
+  background: var(--brand-tint);
+  border-radius: 16px;
+  padding: 11px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.stat-card span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.stat-card .stat-note { font-style: normal; font-size: 12px; font-weight: 600; color: var(--muted); }
+.stat-card strong { font-size: 28px; line-height: 1.1; font-weight: 800; letter-spacing: -.035em; color: var(--brand-dark); }
+
+.panel-note { margin: -6px 0 12px; font-size: 12px; color: var(--muted); }
+.breakdown-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 12px; }
+.breakdown-grid .report-box { margin: 0 0 19px; min-height: 194px; }
+.pillar-bars > div { margin-bottom: 12px; }
+.pillar-bar-top { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 13px; }
+.pillar-label { display: flex; align-items: center; gap: 8px; }
+.pillar-code { color: #ffffff; font-weight: 800; width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 7px; background: var(--brand); font-size: 12px; }
+.pillar-code.E { background: var(--e); }
+.pillar-code.S { background: var(--s); }
+.pillar-code.G { background: var(--g); }
+.bar-track { width: 100%; height: 9px; background: #ece4e8; border-radius: 999px; overflow: hidden; }
+.bar-fill { height: 100%; background: var(--brand); border-radius: 999px; }
+.bar-fill.E { background: var(--e); }
+.bar-fill.S { background: var(--s); }
+.bar-fill.G { background: var(--g); }
+.top-issue { display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); padding: 7px 0; font-size: 13px; }
+.top-issue:last-child { border-bottom: 0; }
+.top-issue-name { display: flex; align-items: center; gap: 9px; }
+.issue-dot { width: 9px; height: 9px; background: var(--brand); display: inline-block; border-radius: 50%; }
+.issue-dot.E { background: var(--e); }
+.issue-dot.S { background: var(--s); }
+.issue-dot.G { background: var(--g); }
+.top-issue-count { font-weight: 700; color: var(--text); }
+
+/* Filters */
+.feed-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.tiny-muted, .article-meta { color: var(--muted); font-size: 12px; font-weight: 500; }
+.filters.report-box { margin: 0; padding: 14px 16px; background: var(--brand-tint); border-color: #ebd5df; }
+.filters-top { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.search-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 250px; flex: 1; font-size: 12px; font-weight: 800; }
+.clear-btn { border-radius: 999px; }
+.filters-bottom { display: flex; flex-direction: column; gap: 9px; }
+.pillar-filters, .select-filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.pill-toggle { border-radius: 999px; }
+.pill-toggle.selected { background: var(--brand); border-color: var(--brand); color: #ffffff; }
+.select-filters > * { min-width: 139px; }
+.issues-picker { position: relative; border: 1px solid var(--border-strong); background: var(--panel); border-radius: 12px; }
+.issues-picker:hover { border-color: var(--brand); }
+.issues-picker summary { padding: 7px 10px; cursor: pointer; font-weight: 700; }
+.issues-picker[open] .issues-list { position: absolute; z-index: 3; top: calc(100% + 4px); left: -1px; width: min(340px, 85vw); max-height: 300px; overflow-y: auto; background: var(--panel); border: 1px solid var(--border-strong); padding: 9px; border-radius: 12px; box-shadow: var(--shadow-hover); }
+.issues-list label { display: flex; align-items: center; gap: 7px; padding: 5px 6px; font-size: 12px; border-radius: 8px; }
+.issues-list label:hover { background: var(--brand-tint); }
+.issues-list input { min-height: 0; accent-color: var(--brand); }
+.issue-filter-count { margin-left: auto; font-weight: 800; color: var(--brand); }
+.list-status { color: var(--muted); font-size: 12px; margin: 12px 0; }
+
+/* Articles */
+.articles { display: grid; gap: 10px; }
+.article-card {
+  padding: 16px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  transition: box-shadow .15s, border-color .15s;
+}
+.article-card:hover { box-shadow: var(--shadow-hover); border-color: var(--border-strong); }
+.article-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+
+/* The pillar letter is a solid chip in the pillar colour, the same as the square in the statistics. */
+.card-pillar { color: #ffffff; background: var(--brand); border-radius: 7px; min-width: 22px; text-align: center; padding: 1px 6px; font-size: 12px; font-weight: 800; }
+.card-pillar.E { background: var(--e); }
+.card-pillar.S { background: var(--s); }
+.card-pillar.G { background: var(--g); }
+
+/* Impact and scope badges. The symbols are drawn by CSS, so the text stays what app.js writes. */
+.badge { border: 1px solid var(--border-strong); background: var(--neutral-tint); color: var(--neutral); padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }  /* 8.4:1 */
+.badge.risk { background: var(--risk-tint); border-color: #e9b3ad; color: var(--risk); }
+.badge.risk::before { content: "\25BC\00a0"; font-size: 9px; vertical-align: 1px; }
+.badge.opportunity { background: var(--opp-tint); border-color: #a9d5bb; color: var(--opp); }
+.badge.opportunity::before { content: "\25B2\00a0"; font-size: 9px; vertical-align: 1px; }
+.badge.cannot_distinguish::before { content: "\25C6\00a0"; font-size: 9px; vertical-align: 1px; }
+
+.article-time { margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 500; }
+.article-title { font-family: var(--serif); font-size: 18px; line-height: 1.35; font-weight: 700; letter-spacing: -.005em; margin-bottom: 4px; }
+.article-title a { color: var(--brand-dark); text-decoration: none; }
+.article-title a:hover, .article-title a:focus-visible { color: var(--brand); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.article-summary { margin: 9px 0; font-size: 14px; line-height: 1.65; color: var(--text); }
+.article-issues { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+/* Issue chips take the tint of their pillar. */
+.issue-chip { border: 1px solid var(--border-strong); background: var(--neutral-tint); color: var(--neutral); padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.issue-chip.E { background: var(--e-tint); border-color: #a9d5bb; color: var(--e-ink); }
+.issue-chip.S { background: var(--s-tint); border-color: #b2c9e6; color: var(--s-ink); }
+.issue-chip.G { background: var(--g-tint); border-color: #e6c590; color: var(--g-ink); }
+
+.pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 16px 0; font-size: 12px; }
+.pagination-buttons { display: flex; align-items: center; gap: 9px; }
+.empty-state { padding: 24px 16px; border: 1px solid var(--border); margin-top: 10px; background: var(--panel); border-radius: 18px; }
+.empty-state p { color: var(--muted); margin-top: 6px; }
+
+/* History */
+.history-intro { margin-bottom: 14px; }
+.history-record { padding: 14px 16px; border: 1px solid var(--border); margin-bottom: 9px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border-radius: 18px; box-shadow: var(--shadow); }
+.history-record p { color: var(--muted); font-size: 12px; }
+
+.footer { margin-top: 35px; padding: 15px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+
+@media (max-width: 800px) {
+  .site-header { padding: 12px 15px; gap: 12px; }
+  .system-info { margin-left: 0; width: 100%; }
+  .page-content { padding: 20px 15px; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .breakdown-grid { grid-template-columns: 1fr; gap: 0; }
+  .hero-controls { width: 100%; }
+}
+@media (max-width: 470px) {
+  .site-title { flex-direction: column; gap: 0; }
+  .search-wrap { min-width: 100%; }
+  .select-filters > * { flex: 1; min-width: 130px; }
+  .article-time { width: 100%; margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

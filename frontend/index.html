@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Columbia E6893 ESGnews Daily Report demo.">
+  <title>ESGnews - Daily Report</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./config.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="site-header">
+      <div class="site-title"><strong>ESGnews</strong> <small>EECS E6893 · Final Project</small></div>
+      <nav class="side-nav" aria-label="Pages">
+        <button type="button" id="nav-daily" class="nav-item active" aria-current="page">Daily Report</button>
+        <button type="button" id="nav-history" class="nav-item">Report History</button>
+      </nav>
+      <div class="system-info"><span id="mode-label" class="mode-label">DEMO MODE</span> <span id="server-status" class="server-status">Sample dataset</span></div>
+    </header>
+
+    <main class="page-content" id="main-content">
+      <div class="breadcrumb" aria-hidden="true">ESGnews / <span id="breadcrumb-page">Daily report</span></div>
+      <section class="hero">
+        <div>
+          <h1 id="page-title">Daily ESG Report</h1>
+          <p id="page-description">Daily news results grouped by ESG category.</p>
+        </div>
+        <div class="hero-controls" id="daily-controls">
+          <label for="report-date">Report date</label>
+          <select id="report-date" aria-label="Report date"></select>
+          <button id="refresh-btn" type="button">Refresh</button>
+        </div>
+      </section>
+
+      <div id="demo-notice" class="demo-notice" role="note"><strong>Demo data:</strong> Articles and numbers on this page are fictional and used only for testing.</div>
+      <div id="alert-area" class="alert-area" role="alert" hidden></div>
+
+      <section id="daily-view" aria-label="Daily ESG report">
+        <section class="report-box" aria-label="Report overview">
+          <h2>Daily Statistics</h2>
+          <div class="stat-grid">
+            <div class="stat-card"><span>Articles fetched</span><strong id="stat-fetched">—</strong><em class="stat-note" id="note-fetched">distinct articles</em></div>
+            <div class="stat-card"><span>Prefilter passed</span><strong id="stat-passed">—</strong><em class="stat-note" id="note-passed"></em></div>
+            <div class="stat-card"><span>ESG articles</span><strong id="stat-articles">—</strong><em class="stat-note" id="note-articles"></em></div>
+            <div class="stat-card"><span>Key issues</span><strong id="stat-issues">—</strong><em class="stat-note" id="note-issues"></em></div>
+          </div>
+        </section>
+
+        <section class="breakdown-grid" aria-label="ESG classification summary">
+          <div class="report-box pillar-panel">
+            <h2>ESG Categories</h2>
+            <p class="panel-note">Issue tags per pillar. An article can carry several.</p>
+            <div id="pillar-bars" class="pillar-bars">Loading...</div>
+          </div>
+          <div class="report-box issue-panel">
+            <h2>Most Common Issues</h2>
+            <p class="panel-note">Articles tagged with each issue.</p>
+            <div id="top-issues" class="top-issues">Loading...</div>
+          </div>
+        </section>
+
+        <section class="report-section" aria-label="News list">
+          <div class="feed-heading">
+            <h2>News Articles (<span id="result-count">—</span>)</h2>
+            <span id="date-caption" class="tiny-muted">Latest first</span>
+          </div>
+          <div class="filters report-box">
+            <div class="filters-top">
+              <label class="search-wrap">Keyword search
+                <input type="search" id="search-input" placeholder="Search title or summary" aria-label="Search articles">
+              </label>
+              <button type="button" id="clear-filters" class="clear-btn">Clear filters</button>
+            </div>
+            <div class="filters-bottom">
+              <div class="pillar-filters" role="group" aria-label="Filter by pillar">
+                <button class="pill-toggle selected" data-pillar="" type="button">All</button>
+                <button class="pill-toggle" data-pillar="E" type="button">Environmental (E)</button>
+                <button class="pill-toggle" data-pillar="S" type="button">Social (S)</button>
+                <button class="pill-toggle" data-pillar="G" type="button">Governance (G)</button>
+              </div>
+              <div class="select-filters">
+                <details class="issues-picker" id="issues-picker">
+                  <summary>Issues <span id="issues-selected-count"></span></summary>
+                  <div class="issues-list" id="issues-list" aria-label="Filter by ESG issue"></div>
+                </details>
+                <select id="scope-filter" aria-label="Filter by scope"><option value="">All scopes</option></select>
+                <select id="impact-filter" aria-label="Filter by impact"><option value="">All impacts</option></select>
+                <input id="source-filter" type="search" placeholder="Source name" aria-label="Filter by source">
+              </div>
+            </div>
+          </div>
+          <div id="list-status" class="list-status" role="status" aria-live="polite"></div>
+          <div id="articles-list" class="articles"></div>
+          <div id="pagination" class="pagination" hidden>
+            <span id="pagination-caption"></span>
+            <div class="pagination-buttons"><button id="page-prev" type="button">Previous</button><span id="page-current">1 / 1</span><button id="page-next" type="button">Next</button></div>
+          </div>
+        </section>
+      </section>
+
+      <section id="history-view" hidden aria-label="Report history">
+        <h2>Previous Reports</h2>
+        <p>Select a date to view its ESG news report.</p>
+        <div id="history-list" class="history-list"></div>
+      </section>
+      <footer class="footer">Columbia University · E6893 Final Project · ESGnews</footer>
+    </main>
+  </div>
+</body>
+</html>
