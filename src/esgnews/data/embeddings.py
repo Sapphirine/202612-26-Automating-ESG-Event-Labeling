@@ -18,7 +18,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..embed import client
-from ..paths import EMBEDDINGS, NEWS
+from ..paths import EMBEDDINGS, NEWS, sample_file
 from .config import CFG
 from .db import connect, run
 
@@ -96,6 +96,20 @@ def load_embeddings() -> tuple[np.ndarray, np.ndarray]:
     if not np.all(ids[1:] > ids[:-1]):
         raise SystemExit("data/embeddings is not sorted by body_id; rebuild it with: uv run esgnews data embed --redo")
     return ids, emb
+
+
+def of_set(source: str, body_id: np.ndarray) -> np.ndarray:
+    """The embeddings of the given bodies of a data set, one row each: for the sample they are read from data/embeddings, for another data set (the Alpaca sample) they are made now by the embedding service."""
+    if source == "sample":
+        ids, emb = load_embeddings()
+        return emb[np.searchsorted(ids, body_id)]
+    info = client.health()
+    if not info:
+        raise SystemExit("the embedding service is not ready; start it with: uv run esgnews embed serve")
+    t = pq.read_table(sample_file(source), columns=["body_id", "body"]).to_pydict()
+    text = dict(zip(t["body_id"], t["body"], strict=True))
+    cap = int(info["max_length"]) * 8  # characters sent per text, as in embed()
+    return client.encode([text[b][:cap] for b in body_id])
 
 
 def normalize(rows: np.ndarray) -> np.ndarray:

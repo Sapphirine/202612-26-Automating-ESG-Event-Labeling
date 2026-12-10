@@ -1,4 +1,4 @@
-# Labeling parameters. An LLM (the teacher) labels the articles of data/samples/sample.parquet, or of a gold set of data/gold/, in the order of the `order` column; answers go to data/labels/.
+# Labeling parameters. An LLM (the teacher) labels the articles of data/samples/sample.parquet or alpaca.parquet, or of a gold set of data/gold/, in the order of the `order` column; answers go to data/labels/.
 # The label schema below is provisional: change it here and run `label batch submit --redo` to replace the labels made under the old one.
 
 [task]

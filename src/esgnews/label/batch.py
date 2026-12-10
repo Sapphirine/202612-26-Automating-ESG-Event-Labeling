@@ -70,7 +70,7 @@ def _request(a: Article, task: str) -> dict:
 
 
 def run_name(name: str | None, source: str, task: str) -> str:
-    """The name of a run: the given one, else the model name (with gate- before it for the gate question) for the sample, and with -<source> after it for a gold set."""
+    """The name of a run: the given one, else the model name (with gate- before it for the gate question) for the sample, and with -<source> after it for any other source."""
     base = GEMINI.model if task == "detail" else f"{task}-{GEMINI.model}"
     return name or (base if source == "sample" else f"{base}-{source}")
 

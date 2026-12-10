@@ -10,7 +10,6 @@ from ..paths import ROOT, RUN
 from .client import health
 from .config import CFG
 
-
 REGISTRY = RUN / "embed.json"  # {"port", "pid"} of the running service
 WSL_LIBS = "/usr/lib/wsl/lib"  # WSL GPU driver libraries
 

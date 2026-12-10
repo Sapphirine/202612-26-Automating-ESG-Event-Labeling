@@ -202,8 +202,8 @@ def sample(size: int | None, random_share: float | None, redo: bool) -> None:
         "drawn_per_part": {"random": len(picked_random), "coverage": len(picked_cov)},
         "rejected": drawer.rejected,
         "random_part_per_year": {str(y): {"pool": pool_years[y], "quota": quota[y], "drawn": int((year[picked_random] == y).sum())} for y in sorted(pool_years)},
-        "coverage_part_clusters_used": int(len(np.unique(cluster[picked_cov]))) if picked_cov else 0,
-        "tickers": int(len(np.unique(ticker[pick]))),
+        "coverage_part_clusters_used": len(np.unique(cluster[picked_cov])) if picked_cov else 0,
+        "tickers": len(np.unique(ticker[pick])),
         "top_tickers": sorted(((t, int((ticker[pick] == t).sum())) for t in np.unique(ticker[pick])), key=lambda x: -x[1])[:10],
     }
     (SAMPLES / "sample.report.json").write_text(json.dumps(report, indent=1))

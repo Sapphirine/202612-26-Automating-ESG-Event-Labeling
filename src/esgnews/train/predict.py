@@ -1,4 +1,4 @@
-"""The student's probability that an article carries ESG information, for a split of the sample or a gold set, in data/predictions/<name>-<source>.parquet (article_id, p)."""
+"""The student's probability that an article carries ESG information, for a split of the data set it was trained on or a gold set, in data/predictions/<name>-<source>.parquet (article_id, p)."""
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -19,7 +19,7 @@ def predict(name: str | None, source: str) -> None:
     run = MODELS / name
     if not run.exists():
         raise SystemExit(f"{run} not found; train first: uv run esgnews train fit")
-    ex = data.sample_examples(source) if source in data.SPLITS else data.gold_examples(source)
+    ex = data.sample_examples(source, None, data.trained_on(name)) if source in data.SPLITS else data.gold_examples(source)
     tok = model.tokenizer(str(run))
     p = model.probabilities(model.load(str(run), CFG.model.attention, CFG.model.dropout), model.encode(tok, ex.text, CFG.model.max_length), tok.pad_token_id, CFG.fit.eval_tokens, desc=f"predict {source}")
     PREDICTIONS.mkdir(parents=True, exist_ok=True)

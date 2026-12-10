@@ -14,3 +14,6 @@ wheels/
 
 # Temporary scripts and intermediate artifacts
 /scratch/
+
+# Keys of the Alpaca API (read by data download alpaca)
+/.env

@@ -49,3 +49,11 @@ test_share = 0.20     # share that goes to test; the rest is training data
 group_cos = 0.90      # articles with at least this cosine similarity are kept in one group, and so in one split
 max_group = 50        # a larger group is training data only, so that one group cannot take up the evaluation sets
 seed = 1              # orders the groups with equally rare strata
+
+[alpaca]
+start = "2026-05-01"     # first day of the Alpaca news archive that is downloaded (UTC); the archive is empty before 2026-05
+requests_per_minute = 190  # requests per minute over all threads together; the free plan allows 200
+threads = 6              # days fetched at the same time; one request takes about 0.6 s, so a few threads are needed to reach the rate above
+size = 20000             # articles in the Alpaca sample (overridable with --size)
+min_body_chars = 100     # a shorter text is not a candidate
+seed = 1

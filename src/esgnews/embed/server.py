@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .config import CFG
-from .model import M, Embedder
+from .model import Embedder, M
 
 
 def serve(port: int) -> None:

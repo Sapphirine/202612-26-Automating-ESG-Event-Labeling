@@ -1,7 +1,8 @@
 """A coarse check of the student: the threshold on the validation split, and what it lets through on the validation and test splits and on ESG-FTSE.
 
 The threshold is the highest score that still lets through `target_recall` of the validation articles the teacher's detailed labels report an ESG event for. It is set on the
-validation split only; the test split and ESG-FTSE are then read at that threshold. Only the labeled part of the sample has detailed labels, so the events are few
+validation split only; the test split and ESG-FTSE are then read at that threshold. With `threshold` given, that value is read instead and no detailed labels are needed
+(the figures of events are left out). Only the labeled part of the sample has detailed labels, so the events are few
 (a few hundred in all), and the intervals are printed. The result is written to data/models/<name>/check.json, where the threshold is read from.
 """
 import json
@@ -44,23 +45,28 @@ def _read(ex: data.Examples, p: np.ndarray, tau: float, ev: set[str] | None, lab
     return out
 
 
-def check(name: str | None) -> None:
+def check(name: str | None, threshold: float | None) -> None:
     name = name or NAME
     if not (MODELS / name).exists():
         raise SystemExit(f"{MODELS / name} not found; train first: uv run esgnews train fit")
-    ev = data.events()
-    sets = {"val": data.sample_examples("val"), "test": data.sample_examples("test"), "esgftse": data.gold_examples("esgftse")}
+    corpus = data.trained_on(name)
+    sets = {"val": data.sample_examples("val", None, corpus), "test": data.sample_examples("test", None, corpus), "esgftse": data.gold_examples("esgftse")}
     p = {s: _scores(name, s, ex) for s, ex in sets.items()}
-    isev = np.array([a in ev for a in sets["val"].article_id])
-    scores = np.sort(p["val"][isev])[::-1]
-    k = math.ceil(CFG.check.target_recall * len(scores))
-    tau = float(scores[k - 1])
-    report = {"name": name, "target_recall": CFG.check.target_recall, "threshold": tau, "val_events": int(isev.sum()),
+    if threshold is None:
+        ev = data.events(corpus)
+        isev = np.array([a in ev for a in sets["val"].article_id])
+        scores = np.sort(p["val"][isev])[::-1]
+        tau = float(scores[math.ceil(CFG.check.target_recall * len(scores)) - 1])
+        basis = {"threshold_from": "events", "target_recall": CFG.check.target_recall, "val_events": int(isev.sum())}
+    else:
+        ev, tau, basis = None, threshold, {"threshold_from": "given"}
+    report = {"name": name, "data": corpus, "threshold": tau, **basis,
               "val": _read(sets["val"], p["val"], tau, ev, "the teacher's gate answer"), "test": _read(sets["test"], p["test"], tau, ev, "the teacher's gate answer"),
               "esgftse": _read(sets["esgftse"], p["esgftse"], tau, None, "relevant (ESG-FTSE)")}
     (MODELS / name / "check.json").write_text(json.dumps(report, indent=1))
 
-    print(f"[check] {name}: threshold {tau:.4f}, the highest that keeps {CFG.check.target_recall:.0%} of the {report['val_events']} validation events")
+    print(f"[check] {name}: threshold {tau:.4f}, "
+          + (f"the highest that keeps {CFG.check.target_recall:.0%} of the {report['val_events']} validation events" if ev is not None else "given, not set from events"))
     for s in ("val", "test", "esgftse"):
         r = report[s]
         let, found = r["let_through"], r["positives_found"]

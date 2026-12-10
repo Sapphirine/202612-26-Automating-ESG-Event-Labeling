@@ -1,8 +1,9 @@
-"""Train the student on the train split of the sample and keep the epoch with the best average precision on the validation split.
+"""Train the student on the train split of a data set (the sample, or the Alpaca sample) and keep the epoch with the best average precision on the validation split.
 
   data/models/<name>/        the model and tokenizer of the best epoch
-  data/models/<name>/fit.json  the settings and, per epoch, the training loss and the validation average precision
+  data/models/<name>/fit.json  the data set, the settings and, per epoch, the training loss and the validation average precision
 
+With `init`, training starts from the weights of a saved run (the student of another data set) instead of the pretrained encoder, and the result replaces that run unless another name is given.
 The labels are the gate answers of the teacher; the loss is binary cross-entropy. A step takes `batch` articles, split into passes of at most `micro_tokens`
 padded tokens whose gradients add up. Learning rate: linear rise over `warmup` of the steps, then linear fall to zero.
 """
@@ -15,30 +16,33 @@ import torch
 import torch.nn.functional as F
 from tqdm import tqdm
 
-from ..paths import MODELS, PREDICTIONS
+from ..paths import MODELS
 from . import data, model
 from .config import CFG, NAME
 from .metrics import average_precision
+from .predict import SOURCES, path
 
 M, FT = CFG.model, CFG.fit
 
 
-def fit(name: str | None, limit: int | None, redo: bool) -> None:
-    name = name or NAME
+def fit(name: str | None, limit: int | None, redo: bool, source: str, init: str | None) -> None:
+    name = name or init or (NAME if source == "sample" else f"{NAME}-{source}")
+    if init and not (MODELS / init / "config.json").exists():
+        raise SystemExit(f"{MODELS / init} not found; train it first: uv run esgnews train fit")
     out = MODELS / name
-    if out.exists() and not redo:
+    if out.exists() and not redo and init != name:  # continuing a run under its own name replaces it by design
         raise SystemExit(f"{out} exists; give the run another --name, or use --redo to replace it")
     torch.manual_seed(FT.seed)
     rng = np.random.default_rng(FT.seed)
-    tr, va = data.sample_examples("train", limit), data.sample_examples("val", limit)
+    tr, va = data.sample_examples("train", limit, source), data.sample_examples("val", limit, source)
     tok = model.tokenizer(M.repo)
-    print(f"[fit] {name}: {len(tr.text)} training and {len(va.text)} validation articles, {int(tr.y.sum())} and {int(va.y.sum())} with ESG information; tokenizing")
+    print(f"[fit] {name} on the {source} data set{f', starting from {init}' if init else ''}: {len(tr.text)} training and {len(va.text)} validation articles, {int(tr.y.sum())} and {int(va.y.sum())} with ESG information; tokenizing")
     t0 = time.time()
     ids_tr, ids_va = model.encode(tok, tr.text, M.max_length), model.encode(tok, va.text, M.max_length)
     cut = sum(len(x) >= M.max_length for x in ids_tr) / len(ids_tr)
     print(f"[fit] {cut:.0%} of the training articles are cut at {M.max_length} tokens  {int(time.time() - t0)}s")
 
-    net = model.load(M.repo, M.attention, M.dropout)
+    net = model.load(str(MODELS / init) if init else M.repo, M.attention, M.dropout)
     opt = torch.optim.AdamW(net.parameters(), lr=FT.lr, weight_decay=FT.weight_decay)
     per_epoch = math.ceil(len(ids_tr) / FT.batch)
     total, warm = FT.epochs * per_epoch, int(FT.warmup * FT.epochs * per_epoch)
@@ -75,8 +79,9 @@ def fit(name: str | None, limit: int | None, redo: bool) -> None:
             best = ap
             net.save_pretrained(out)
             tok.save_pretrained(out)
-    (out / "fit.json").write_text(json.dumps({"model": M.model_dump(), "fit": FT.model_dump(), "limit": limit, "epochs": history,
+    (out / "fit.json").write_text(json.dumps({"data": source, "init": init, "model": M.model_dump(), "fit": FT.model_dump(), "limit": limit, "epochs": history,
                                               "best_epoch": max(history, key=lambda h: h["val_average_precision"])["epoch"]}, indent=1))
-    for f in PREDICTIONS.glob(f"{name}-*.parquet"):  # predictions of an earlier model
-        f.unlink()
+    for s in SOURCES:  # predictions of an earlier model of this name
+        path(name, s).unlink(missing_ok=True)
+    (out / "check.json").unlink(missing_ok=True)  # and its threshold
     print(f"[fit] best validation average precision {best:.4f}; saved to {out}")

@@ -1,23 +1,28 @@
-"""What labeling reads and reports on: the articles of a source (the sample or a gold set) in labeling order, and the labels written so far."""
+"""What labeling reads and reports on: the articles of a source (the sample, the Alpaca sample or a gold set) in labeling order, and the labels written so far."""
 from collections import Counter
 
 import duckdb
 
-from ..data.registry import GOLD_SETS
-from ..paths import GOLD, LABELS, SAMPLES
+from ..data.registry import GOLD_SETS, SAMPLE_SETS
+from ..paths import GOLD, LABELS, sample_file
 from .models import Article
 from .prompt import NONE, PILLAR_OF
 
-SOURCES = ("sample", *GOLD_SETS)  # what can be labeled: the sample, or a gold set of data/gold/
+SOURCES = (*SAMPLE_SETS, *GOLD_SETS)  # what can be labeled: the sample, the Alpaca sample, or a gold set of data/gold/
 
 
 def _file(source: str):
     if source not in SOURCES:
         raise SystemExit(f"unknown source {source}; choose from: {', '.join(SOURCES)}")
-    f = SAMPLES / "sample.parquet" if source == "sample" else GOLD / f"{source}.parquet"
+    f = sample_file(source) if source in SAMPLE_SETS else GOLD / f"{source}.parquet"
     if not f.exists():
-        raise SystemExit(f"{f} not found; run: uv run esgnews data {'sample' if source == 'sample' else 'download ' + source + ' and then data gold ' + source}")
+        raise SystemExit(f"{f} not found; run: uv run esgnews data {source if source in SAMPLE_SETS else 'download ' + source + ' and then data gold ' + source}")
     return f
+
+
+def latest(path) -> str:
+    """SQL for the latest line of every article of a labels file (an article labeled again has several lines)."""
+    return f"(SELECT * FROM read_json_auto('{path}') QUALIFY row_number() OVER (PARTITION BY article_id ORDER BY ts DESC) = 1)"
 
 
 def count(source: str = "sample") -> int:
@@ -38,7 +43,7 @@ def status(name: str | None) -> None:
         print("no labels yet")
         return
     for f in files:
-        last = f"WITH last AS (SELECT * FROM read_json_auto('{f}') QUALIFY row_number() OVER (PARTITION BY article_id ORDER BY ts DESC) = 1)"
+        last = f"WITH last AS {latest(f)}"
         r = duckdb.sql(f"{last} SELECT count(*), count(*) FILTER (error IS NULL), sum(prompt_tokens), sum(completion_tokens) FROM last").fetchall()[0]
         print(f"{f.name}: {r[0]} articles, {r[1]} labeled, {r[0] - r[1]} failed, {r[2] or 0:,} input and {r[3] or 0:,} output tokens")
         if f.name.startswith("gate-"):

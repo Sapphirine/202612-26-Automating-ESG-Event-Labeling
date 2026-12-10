@@ -81,6 +81,21 @@ class Split(Section):
         return self
 
 
+class Alpaca(Section):
+    start: str  # first day of the archive that is fetched (ISO date, UTC)
+    requests_per_minute: int = Field(ge=1)
+    threads: int = Field(ge=1)
+    size: int = Field(ge=1)
+    min_body_chars: int = Field(ge=0)
+    seed: int
+
+    @field_validator("start")
+    @classmethod
+    def _iso_date(cls, v: str) -> str:
+        date.fromisoformat(v)
+        return v
+
+
 class Config(Section):
     download: Download
     stage: Stage
@@ -89,6 +104,7 @@ class Config(Section):
     embeddings: Embeddings
     sample: Sample
     split: Split
+    alpaca: Alpaca
 
 
 CFG = load("data", Config)

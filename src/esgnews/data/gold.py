@@ -31,7 +31,11 @@ def download(name: str) -> None:
 def _download_mlesg1() -> None:
     """Download the parquet files of the gated dataset into data/raw/mlesg1/; needs a Hugging Face login (or HF_TOKEN) of an account that accepted the terms."""
     from huggingface_hub import snapshot_download
-    from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, LocalTokenNotFoundError
+    from huggingface_hub.errors import (
+        GatedRepoError,
+        HfHubHTTPError,
+        LocalTokenNotFoundError,
+    )
 
     try:
         path = snapshot_download(MLESG_REPO, repo_type="dataset", allow_patterns=["*.parquet"], local_dir=RAW / "mlesg1")

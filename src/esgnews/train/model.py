@@ -1,6 +1,7 @@
 """The student: an encoder with a linear classification head, and the batching it needs. Articles are cut to [model] max_length tokens and batched by length."""
 import numpy as np
 import torch
+from huggingface_hub.utils import disable_progress_bars
 from tqdm import tqdm
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 from transformers.utils import logging as hf_logging
@@ -8,6 +9,8 @@ from transformers.utils import logging as hf_logging
 DEVICE = "cuda"
 
 hf_logging.set_verbosity_error()  # the load report (the new head is initialized, the pretraining head is dropped) is expected and would print at every load
+hf_logging.disable_progress_bar()  # "Loading weights" of every load
+disable_progress_bars()  # "Fetching files", "Download complete" and "Reconstruction complete" of the Hugging Face hub, also when the attention kernel is fetched; only the bars of training and prediction remain
 
 
 def tokenizer(source: str):
