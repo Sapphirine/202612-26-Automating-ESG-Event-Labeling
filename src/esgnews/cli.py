@@ -115,6 +115,21 @@ def _run_train(a: argparse.Namespace) -> None:
         check(a.name, a.threshold)
 
 
+def _add_eval(sub: argparse._SubParsersAction) -> None:
+    from .train.config import NAME
+
+    s = sub.add_parser("eval", help="evaluate the student and the cascade on every data set: the test splits, ESG-FTSE and ML-ESG, the pass rate on the news as it comes, the cost (needs the local GPU the first time)")
+    s.add_argument("--name", help=f"student run (default: {NAME})")
+    s.add_argument("--threshold", type=float, help="read everything at this threshold (default: the one in data/models/<name>/check.json)")
+    s.add_argument("--redo", action="store_true", help="score the sets again, over the scores kept in data/eval/scores/")
+
+
+def _run_eval(a: argparse.Namespace) -> None:
+    from .eval.report import evaluate
+
+    evaluate(a.name, a.threshold, a.redo)
+
+
 def _run_embed(a: argparse.Namespace) -> None:
     from .embed import manage
 
@@ -165,5 +180,6 @@ def main() -> None:
     _add_embed(sub)
     _add_label(sub)
     _add_train(sub)
+    _add_eval(sub)
     a = p.parse_args()
-    {"data": _run_data, "embed": _run_embed, "label": _run_label, "train": _run_train}[a.cmd](a)
+    {"data": _run_data, "embed": _run_embed, "label": _run_label, "train": _run_train, "eval": _run_eval}[a.cmd](a)

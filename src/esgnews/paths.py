@@ -11,6 +11,7 @@ GOLD = DATA / "gold"  # the gold sets (ML-ESG, ESG-FTSE) in the columns of the s
 LABELS = DATA / "labels"  # the teacher's answers, one JSON Lines file per run
 MODELS = DATA / "models"  # the trained student, one folder per run, with its threshold
 PREDICTIONS = DATA / "predictions"  # the student's scores for a split or a gold set
+EVAL = DATA / "eval"  # the evaluation: the student's scores for the sets it is evaluated on (kept between runs) and report.json
 TMP = DATA / "tmp"  # spill files of the query engine; safe to delete when nothing is running
 RUN = DATA / "run"  # pid registry and logs of background services
 
