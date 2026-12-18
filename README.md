@@ -1,5 +1,17 @@
 # ESGnews Daily Report
 
+> [!IMPORTANT]
+> $\color{red}{\textbf{READ THIS FIRST: this is the daily branch. This repository has two branches, and each holds one half of the project.}}$
+>
+> | Branch | What it holds | README |
+> |---|---|---|
+> | `daily` (the branch you are on) | The daily report system: Airflow pipeline, REST API and web page | this file |
+> | `main` | The research pipeline: data, teacher labeling, student training, threshold, evaluation | the `README.md` on that branch |
+>
+> $\color{red}{\textbf{To see the research pipeline, switch branch: open the branch menu on GitHub and choose main, or run}}$ `git clone -b main https://github.com/Sapphirine/Automating-ESG-Event-Labeling.git` (an existing clone: `git checkout main`).
+>
+> The two branches share no files and are never merged. Each is a complete uv project: run its commands from the root of that branch, after reading its README. The daily report needs the trained student model, which is not stored in Git (see Deploy below).
+
 Every hour: fetch financial news (Alpaca), keep what carries ESG information (student prefilter), label and summarise it (LLM), store it, serve it read-only over a REST API and a web page. The design is in `docs/spec.pdf` (architecture, frontend scope, API v1).
 
 Three parts that share nothing but `db/schema.sql` and HTTP/JSON; none imports another's code. One uv project (`pyproject.toml` in the root, one `.venv`); the parts are folders.
