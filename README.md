@@ -1,5 +1,17 @@
 # ESGnews
 
+> [!IMPORTANT]
+> $\color{red}{\textbf{READ THIS FIRST: this repository has two branches, and each holds one half of the project.}}$
+>
+> | Branch | What it holds | README |
+> |---|---|---|
+> | `main` (the page you are on) | The research pipeline: data, teacher labeling, student training, threshold, evaluation | this file |
+> | `daily` | The daily report system: Airflow pipeline, REST API and web page | the `README.md` on that branch |
+>
+> $\color{red}{\textbf{To use the daily report, switch branch: open the branch menu on GitHub and choose daily, or run}}$ `git clone -b daily https://github.com/Sapphirine/Automating-ESG-Event-Labeling.git` (an existing clone: `git checkout daily`).
+>
+> The two branches share no files and are never merged. Each is a complete uv project: run its commands from the root of that branch, after reading its README.
+
 Find ESG events in financial news with a fraction of the cost of running a large language model on everything.
 
 An LLM (the **teacher**) labels a sample of articles. A small encoder (the **student**) learns the teacher's yes/no answer to "does this article carry ESG information". In use the student reads every article, and only what it lets through goes on to the teacher for the detailed labels: which of the 35 MSCI key issues (up to three), whom the article is about (company, industry or general), and whether it is a risk or an opportunity. Two public human-labeled sets, ML-ESG and ESG-FTSE, are never trained on and serve as the external reference.
